@@ -103,3 +103,53 @@ In Studio, open **Generate → Reference audio** to select a prepared clip, uplo
 The CLI processes recordings and model inference locally. The only network access required is obtaining dependencies and pretrained weights if they are not already cached. No audio is uploaded by this project. Transcripts and audio paths are stored in the local manifest.
 
 For offline use, set `HF_HUB_OFFLINE=1` after downloading the models. You can pass a downloaded snapshot directory with `--model` for Spark or `--whisper-model` for Whisper.
+
+## Make a short melody
+
+Open **Singing** in Studio and choose a trained adapter. In **Lyric phrases** mode, enter a line of lyrics, pick its note, and set its length in beats. Add another line to change pitch. **Load example** fills in the first two lines of “Twinkle, Twinkle, Little Star” at C4 and E4.
+
+**Render singing** synthesizes each whole line with the selected adapter, then stretches its vowels at the target pitch. Consonants and pauses carry through the phrase. Download the result as a WAV.
+
+Use **Individual notes** to write a note-by-note melody instead. The keyboard covers C3 through B4. Enter one syllable per note, insert rests, and preview the notes as tones. Use **Download MIDI** to take that score into a DAW.
+
+## Run a pitch discovery experiment
+
+In Studio, open **Weight Space** to select an adapter and references, configure a pilot, and start or resume the experiment. The results show the ranked LoRA coordinates, held-out scores, and baseline and edited WAVs for each case.
+
+New experiments measure median voiced pitch in semitones above 100 Hz. Earlier experiments retain their saved measurements. Inspect the checkpoint before generating audio.
+
+```sh
+HF_HUB_OFFLINE=1 .venv/bin/voiceu weight-space inspect runs/mitra_v3/final_adapter
+```
+
+Choose a clean reference clip from the target speaker. Use clips from separate source recordings of the same speaker for the holdout. You can pass `--holdout-reference` more than once. Use `--discovery-text` and `--holdout-text` twice each to replace the default short English sentences.
+
+```sh
+HF_HUB_OFFLINE=1 .venv/bin/voiceu weight-space run \
+  runs/mitra_v3/final_adapter output/mitra-v3-pitch-new \
+  --reference discovery.wav \
+  --holdout-reference heldout-a.wav \
+  --holdout-reference heldout-b.wav
+```
+
+Run the same command again to resume. The experiment verifies the input files, dependency versions, and settings against `plan.json`. Each completed measurement has a WAV and JSON record in `renders/`. A failed edited render has a JSON record with its error. Use a new output folder to change the settings or retry a failed edit. Running synthesis requires an Apple Silicon session with Metal access.
+
+### Read the results
+
+- `plan.json` specifies the model, the adapter tensors, the coordinate order, all discovery perturbations, and the text, reference, and seed for each case.
+- `fit.json` ranks the measured coordinates by pitch effect. It gives paired deltas for the discovery cases, ridge coefficients, prediction error on reserved mixtures, and candidate pitch directions.
+- `validation.json` reports the measured pitch changes at half and full strength. A direction passes the full-strength screen when both signs move pitch in opposite directions around the baseline and the paired effect reaches one semitone across all held-out cases. The report also counts cases with increasing response across strengths.
+- `report.json` collects baseline repeat checks, held-out mixture prediction errors, failed renders, and directions that passed the acoustic screen.
+
+With the rank-16 Mitra v3 checkpoint, the pilot uses 29 coordinates and 70 signed discovery perturbations. It tests each coordinate in both directions and reserves six pairs of mixed edits to check whether effects combine as predicted. Each probe uses the same text, global speaker tokens, generation settings, and seed as its matched unmodified-adapter baseline. Holdout samples use different sentences, recordings, and seeds.
+
+A coordinate scales the contribution of trained LoRA components. The depth and projection coordinates act on all ranks within a layer band. Rank contrasts increase one saved component and decrease its neighbor across the adapted projections. The run adjusts only the in-memory LoRA B factors and restores them after each render. Rank indices are specific to the saved factorization, and the findings cover the tested coordinates and strengths.
+
+Use a local Whisper audit to check whether a direction changed the words. Omit `--direction` to audit all full-strength directions.
+
+```sh
+HF_HUB_OFFLINE=1 .venv/bin/voiceu weight-space audit output/mitra-v3-pitch-new \
+  --direction pitch_st
+```
+
+Model and measurement references. [Spark-TTS and BiCodec](https://arxiv.org/abs/2503.01710), [autocorrelation for pitch](https://www.fon.hum.uva.nl/paul/papers/Proceedings_1993.pdf).

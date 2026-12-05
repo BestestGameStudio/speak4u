@@ -566,6 +566,11 @@ def main() -> None:
     e = sub.add_parser("evaluate", help="Compare adapted and base zero-shot speech on held-out text")
     e.add_argument("manifest"); e.add_argument("adapter"); e.add_argument("output")
     e.add_argument("--model", default=MODEL_ID); e.add_argument("--max-seq-length", type=int, default=1024); e.set_defaults(func=evaluate)
+    from .singing import add_command as add_singing
+    from .weight_space import add_command as add_weight_space
+
+    add_weight_space(sub)
+    add_singing(sub)
     args = parser.parse_args()
     if getattr(args, "batch_size", 1) != 1:
         parser.error("This 16 GB preset requires batch size 1")

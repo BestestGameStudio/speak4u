@@ -7,7 +7,15 @@ name = "voiceu"
 version = "0.1.0"
 description = "Local Spark-TTS voice fine-tuning tools for Apple silicon"
 requires-python = ">=3.11"
-dependencies = ["mlx-tune[audio]==0.6.0", "mlx-audio==0.6.5", "mlx-whisper", "soundfile", "numpy", "scipy"]
+dependencies = [
+    "mlx-tune[audio]==0.6.0",
+    "mlx-audio==0.6.5",
+    "mlx-whisper",
+    "soundfile",
+    "numpy",
+    "scipy",
+    "safetensors",
+]
 
 [project.scripts]
 voiceu = "voiceu.cli:main"
@@ -16,4 +24,4 @@ voiceu = "voiceu.cli:main"
 packages = ["voiceu"]
 
 [tool.setuptools.package-data]
-voiceu = ["web.html", "recorder-worklet.js"]
+voiceu = ["web.html", "recorder-worklet.js", "singing-editor.js"]

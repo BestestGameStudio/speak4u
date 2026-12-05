@@ -103,6 +103,15 @@ class Workspace:
                     "checkpoint": "checkpoints" in directory.parts,
                 })
         transcripts = self.prepared_transcripts()
+        experiments = []
+        for file in self.files(self.output, "*/plan.json"):
+            name = Path(file).parent.name
+            try:
+                self.experiment(name)
+            except ValueError:
+                continue
+            experiments.append(name)
+        experiments.reverse()
         return {
             "adapters": adapters,
             "folders": {
@@ -121,8 +130,96 @@ class Workspace:
                 for label, root in self.reference_roots.items()
                 for file in self.files(root, "*.wav" if label == "uploaded" else "**/*.wav")
             ],
-            "outputs": sorted(self.files(self.output, "**/*.wav"), reverse=True)[:100],
+            "outputs": sorted(
+                (file for file in self.files(self.output, "**/*.wav") if Path(file).parts[0] not in experiments),
+                reverse=True,
+            )[:100],
+            "experiments": experiments,
         }
+
+    def experiment(self, name):
+        path = inside(self.output, recording_name(name, "experiment"))
+        try:
+            plan = json.loads(inside(path, "plan.json").read_text(encoding="utf-8"))
+            if plan["schema"] != 1 or not plan["cases"]["holdout"]:
+                raise ValueError
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise ValueError("Choose an existing weight-space experiment.") from exc
+        return path, plan
+
+    def experiment_results(self, name):
+        path, plan = self.experiment(name)
+        results = {}
+        for key in ("fit", "validation", "report"):
+            file = inside(path, key + ".json")
+            results[key] = json.loads(file.read_text(encoding="utf-8")) if file.is_file() else None
+        audio = {}
+        for case in plan["cases"]["holdout"]:
+            folder = inside(path, Path("renders") / case["id"])
+            audio[case["id"]] = {
+                file.stem: str(file.relative_to(self.output))
+                for file in folder.glob("*.wav")
+                if file.is_file() and file.resolve().is_relative_to(path)
+            }
+        return {
+            **results, "cases": [
+                {"id": case["id"], "text": case["text"], "reference": Path(case["reference"]).name}
+                for case in plan["cases"]["holdout"]
+            ],
+            "audio": audio, "adapter": Path(plan["adapter"]).parent.name,
+            "coordinates": len(plan["coordinates"]), "perturbations": 2 * len(plan["probes"]),
+        }
+
+    def weight_command(self, request, inventory, selected, ref_path, stamp):
+        if request["action"] == "resume-weight-space":
+            destination, plan = self.experiment(request.get("experiment"))
+            adapter = inside(self.runs, plan["adapter"])
+            cases = plan["cases"]
+            references = dict.fromkeys(Path(case["reference"]) for split in cases.values() for case in split)
+            if any(not any(path.resolve().is_relative_to(root) for root in self.reference_roots.values())
+                   for path in references):
+                raise ValueError("Resume experiments whose references are in this workspace.")
+            discovery = cases["discovery"][0]["reference"]
+            args = ["--model", plan["base_model"], "--reference", discovery]
+            for ref in references:
+                if ref != Path(discovery):
+                    args.extend(["--holdout-reference", str(ref)])
+            for split in ("discovery", "holdout"):
+                for sentence in dict.fromkeys(case["text"] for case in cases[split]):
+                    args.append(f"--{split}-text={sentence}")
+            for key in ("step", "seed", "ridge", "collateral", "max_tokens"):
+                args.extend(["--" + key.replace("_", "-"), str(plan[key])])
+        else:
+            if not selected or not ref_path:
+                raise ValueError("Choose an adapter and a discovery reference.")
+            adapter = inside(self.runs, selected["path"])
+            refs = request.get("holdouts")
+            known = {item["path"] for item in inventory["references"]}
+            if (not isinstance(refs, list) or not 1 <= len(refs) <= 2
+                    or not all(isinstance(item, str) and item in known for item in refs)
+                    or len(set(refs)) != len(refs) or request["reference"] in refs):
+                raise ValueError("Choose different reference WAVs for discovery and holdout.")
+            destination = inside(self.output, stamp + "-weight-space")
+            args = ["--reference", str(ref_path)]
+            for ref in refs:
+                kind, name = ref.split("/", 1)
+                args.extend(["--holdout-reference", str(inside(self.reference_roots[kind], name))])
+            for split in ("discovery", "holdout"):
+                text = request.get(split + "Text", "")
+                if not isinstance(text, str) or len(text) > 1000:
+                    raise ValueError("Use two short sentences per split, one per line.")
+                lines = [line.strip() for line in text.splitlines() if line.strip()]
+                if lines and len(lines) != 2:
+                    raise ValueError("Use two short sentences per split, one per line.")
+                args.extend(f"--{split}-text={line}" for line in lines)
+            step, seed = request.get("step"), request.get("seed")
+            if type(step) not in (int, float) or not 0 < step <= 1 or type(seed) is not int or not 0 <= seed < 2**32:
+                raise ValueError("Use a gain above zero and at most one, and a seed between 0 and 4294967295.")
+            max_tokens = request.get("maxTokens", 400)
+            if type(max_tokens) is not int or max_tokens < 1:
+                raise ValueError("Enter a positive generation token limit.")
+            args.extend(["--step", str(step), "--seed", str(seed), "--max-tokens", str(max_tokens)])
+        return ["weight-space", "run", str(adapter), str(destination), *args], destination.name
 
     def upload_recording(self, folder, filename, reader, size):
         folder = recording_name(folder, "folder")
@@ -193,7 +290,22 @@ class Workspace:
         ref_args = ["--reference", str(ref_path)] if ref_path else []
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid4().hex[:6]
         output = None
-        if action == "speak":
+        if action in ("weight-space", "resume-weight-space"):
+            return self.weight_command(request, inventory, selected, ref_path, stamp)
+        if action == "sing":
+            from .singing import read_score
+
+            if not selected:
+                raise ValueError("Choose a trained adapter for singing.")
+            if not selected["hasVoice"] and not ref_path:
+                raise ValueError("Choose a reference WAV for this adapter.")
+            score = request.get("score")
+            read_score(score)
+            output = stamp + "-singing.wav"
+            self.output.mkdir(exist_ok=True)
+            args = ["sing", str(inside(self.output, output)), *adapter_args, *ref_args,
+                    "--score-json", json.dumps(score)]
+        elif action == "speak":
             text = request.get("text")
             if not isinstance(text, str) or not text.strip() or len(text) > 12000:
                 raise ValueError("Enter between 1 and 12,000 characters of text.")
@@ -289,7 +401,7 @@ class Workspace:
                     if self.job["action"] == "evaluate" and not line.startswith("Evaluating clip "):
                         continue
                     match = re.search(
-                        r"^(?:Training:.*?\|\s*|Generating segment |Preparing recording |Evaluating clip )(\d+)/(\d+)",
+                        r"^(?:Training:.*?\|\s*|Generating segment |Preparing recording |Evaluating clip |Singing (?:note|phrase) )(\d+)/(\d+)",
                         line,
                     )
                     if match:
@@ -382,10 +494,18 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(200, Path(__file__).with_name("web.html").read_bytes(), "text/html; charset=utf-8")
         elif target.path == "/recorder-worklet.js":
             self.respond(200, Path(__file__).with_name("recorder-worklet.js").read_bytes(), "text/javascript; charset=utf-8")
+        elif target.path == "/singing-editor.js":
+            self.respond(200, Path(__file__).with_name("singing-editor.js").read_bytes(), "text/javascript; charset=utf-8")
         elif target.path == "/api/inventory":
             self.json(self.workspace.inventory())
         elif target.path == "/api/job":
             self.json(self.workspace.status())
+        elif target.path == "/api/experiment":
+            name = parse_qs(target.query).get("name", [""])[0]
+            try:
+                self.json(self.workspace.experiment_results(name))
+            except (ValueError, OSError, TypeError, KeyError):
+                self.json({"error": "The experiment could not be read."}, 404)
         elif target.path == "/audio":
             try:
                 path = inside(self.workspace.output, parse_qs(target.query).get("file", [""])[0])

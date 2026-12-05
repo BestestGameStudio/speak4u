@@ -40,6 +40,28 @@
   progress { width: 100%; height: 7px; accent-color: var(--accent); }
   pre { margin: 0; max-height: 230px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px; border-radius: 8px; background: var(--base); color: var(--muted); font-size: 12px; }
   audio { width: 100%; }
+  .table-scroll { max-height: 310px; overflow: auto; }
+  table { width: 100%; border-collapse: collapse; text-align: left; }
+  caption { text-align: left; color: var(--muted); padding-bottom: 8px; }
+  th, td { border-bottom: 1px solid var(--line); padding: 8px 10px; font-size: 13px; }
+  td:last-child, th:last-child { text-align: right; }
+  .samples { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 12px; }
+  .sample { background: var(--base); border-radius: 8px; padding: 10px; }
+  #sing-keys { position: relative; height: 116px; }
+  .sing-key { position: absolute; top: 0; padding: 0 0 5px; display: grid; align-content: end; text-align: center; font-size: 12px; }
+  .sing-key.white { width: calc(100% / 7); height: 100%; background: #eef3eb; color: #1e2821; border-color: #708474; }
+  .sing-key.black { z-index: 1; width: 8%; height: 64%; transform: translateX(-50%); background: #202a24; color: #eff7ef; }
+  .sing-key:hover, .sing-key:active { background: var(--accent); color: #182015; }
+  #sing-roll { min-height: 132px; position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background-color: var(--base); background-image: linear-gradient(to right, var(--line) 1px, transparent 1px), linear-gradient(to bottom, var(--line) 1px, transparent 1px); background-size: 25% 16.6667%; }
+  .sing-bar { position: absolute; height: 13px; padding: 0 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border-radius: 3px; background: var(--accent); color: #182015; border: 1px solid var(--base); font-size: 9px; line-height: 11px; }
+  .sing-bar.rest { height: 7px; background: var(--line); color: var(--text); }
+  #sing-notes input, #sing-notes select { padding: 5px 7px; min-width: 72px; }
+  #sing-notes input { min-width: 83px; }
+  .sing-row-actions { display: flex; gap: 4px; }
+  .sing-row-actions button { padding: 4px 7px; }
+  .sing-score { max-height: 275px; }
+  .sing-phrase-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(64px, 0.26fr) minmax(60px, 0.23fr) auto; align-items: end; gap: 8px; }
+  .sing-phrase-row button { padding-inline: 8px; }
   ul { margin: 0; padding: 0; list-style: none; max-height: 300px; overflow: auto; }
   li { display: flex; justify-content: space-between; align-items: center; gap: 8px; border-top: 1px solid var(--line); padding: 8px 0; }
   li button { text-align: left; overflow-wrap: anywhere; }
@@ -47,7 +69,8 @@
   .error { color: #ffc3b4; overflow-wrap: anywhere; }
   [hidden] { display: none !important; }
   @media (max-width: 720px) { .layout { grid-template-columns: 1fr; } main { padding: 24px 14px 42px; } }
-  @media (max-width: 390px) { .grid { grid-template-columns: 1fr; } }
+  @media (max-width: 390px) { .grid { grid-template-columns: 1fr; } .tabs { gap: 2px; } .tabs button { padding-inline: 7px; font-size: 13px; } }
+  @media (max-width: 510px) { .sing-phrase-row { grid-template-columns: 1fr 1fr auto; } .sing-phrase-row label:first-child { grid-column: 1 / -1; } }
 </style>
 </head>
 <body>
@@ -58,6 +81,8 @@
   <div class="tabs" role="tablist" aria-label="Studio tools">
     <button id="generate-tab" type="button" role="tab" aria-selected="true" aria-controls="generate-panel">Generate</button>
     <button id="train-tab" type="button" role="tab" aria-selected="false" aria-controls="train-panel" tabindex="-1">Train</button>
+    <button id="weight-tab" type="button" role="tab" aria-selected="false" aria-controls="weight-panel" tabindex="-1">Weight Space</button>
+    <button id="sing-tab" type="button" role="tab" aria-selected="false" aria-controls="sing-panel" tabindex="-1">Singing</button>
   </div>
   <div class="layout">
     <div>
@@ -150,6 +175,106 @@
           </details>
         </form>
       </section>
+      <div id="weight-panel" role="tabpanel" aria-labelledby="weight-tab" class="stack" hidden>
+        <section class="stack" aria-label="Configure a weight-space experiment">
+          <h2>New pitch experiment</h2>
+          <form id="weight-form">
+            <label>LoRA adapter <select id="weight-adapter" required></select></label>
+            <label>Discovery reference <select id="weight-reference" required></select></label>
+            <div class="grid">
+              <label>Held-out reference <select id="weight-holdout" required></select></label>
+              <label>Second held-out reference (optional) <select id="weight-holdout-extra"></select></label>
+            </div>
+            <p class="hint">Use separate recordings of the same speaker. The pilot takes several minutes.</p>
+            <details class="options">
+              <summary>Sentences and settings</summary>
+              <div class="stack">
+                <p class="hint">Enter two sentences per box, one per line. Leave a box blank to use the defaults.</p>
+                <label>Discovery sentences <textarea class="short-input" id="weight-discovery-text" rows="2" maxlength="1000"
+                  placeholder="The window was open.&#10;Did you hear the rain?"></textarea></label>
+                <label>Held-out sentences <textarea class="short-input" id="weight-holdout-text" rows="2" maxlength="1000"
+                  placeholder="Please bring the kettle inside.&#10;Why did the lantern go out?"></textarea></label>
+                <div class="grid">
+                  <label>LoRA gain <input id="weight-step" type="number" min="0.01" max="1" step="0.01" value="0.75" required></label>
+                  <label>Random seed <input id="weight-seed" type="number" min="0" max="4294967295" value="123" required></label>
+                  <label>Generation token limit <input id="weight-max-tokens" type="number" min="1" value="400" required></label>
+                </div>
+              </div>
+            </details>
+            <div><button id="weight-start" class="primary job-action" type="submit">Run experiment</button></div>
+          </form>
+        </section>
+        <section class="stack" aria-labelledby="weight-results-heading">
+          <div class="row between"><h2 id="weight-results-heading">Experiment results</h2><button id="weight-refresh" type="button">Refresh</button></div>
+          <label>Saved experiment <select id="weight-experiment"></select></label>
+          <p id="weight-summary" class="hint" role="status">Saved results appear here.</p>
+          <div id="weight-resume-row" hidden><button id="weight-resume" class="job-action" type="button">Resume experiment</button></div>
+          <div id="weight-fit" class="stack" hidden>
+            <p id="weight-prediction" class="hint"></p>
+            <div class="table-scroll">
+              <table>
+                <caption>Paired pitch changes in discovery</caption>
+                <thead><tr><th scope="col">LoRA coordinate</th><th scope="col">Mean change</th></tr></thead>
+                <tbody id="weight-axes"></tbody>
+              </table>
+            </div>
+          </div>
+          <div id="weight-comparison" class="stack" hidden>
+            <label>Candidate direction <select id="weight-direction"></select></label>
+            <p class="hint" id="weight-validation"></p>
+            <div class="grid">
+              <label>Held-out case <select id="weight-case"></select></label>
+              <label><span id="weight-dose-label">Strength</span>
+                <select id="weight-dose" aria-labelledby="weight-dose-label"><option value="full">Full</option><option value="half">Half</option></select>
+              </label>
+            </div>
+            <div class="samples" id="weight-samples"></div>
+          </div>
+        </section>
+      </div>
+      <section id="sing-panel" role="tabpanel" aria-labelledby="sing-tab" class="stack" hidden>
+        <h2>Sing lyrics</h2>
+        <form id="sing-form" class="stack">
+          <div class="grid">
+            <label>Trained voice <select id="sing-adapter" required></select></label>
+            <label>Reference WAV (optional) <select id="sing-reference"></select></label>
+          </div>
+          <div class="grid">
+            <label>Tempo (BPM) <input id="sing-tempo" type="number" min="40" max="240" value="120" required></label>
+            <label>Mode <select id="sing-mode"><option value="phrases">Lyric phrases</option><option value="notes">Individual notes</option></select></label>
+          </div>
+          <div id="sing-phrase-editor" class="stack">
+            <p class="hint">Give each lyric line one note. The beat count sets the length of the whole line.</p>
+            <div id="sing-phrases" class="stack"></div>
+            <div class="row">
+              <button id="sing-add-phrase" type="button">Add phrase</button>
+              <button id="sing-example" type="button">Load example</button>
+            </div>
+          </div>
+          <div id="sing-note-editor" class="stack" hidden>
+            <label>Keyboard octave <select id="sing-octave"><option value="3">C3–B3</option><option value="4" selected>C4–B4</option></select></label>
+            <p class="hint">Click a key to add a note. Enter one syllable per note or use “la”.</p>
+            <div id="sing-keys" role="group" aria-label="Piano keyboard"></div>
+            <div class="row">
+              <button id="sing-add-rest" type="button">Add rest</button>
+              <button id="sing-preview" type="button">Preview melody</button>
+              <button id="sing-export" type="button">Download MIDI</button>
+            </div>
+            <div id="sing-roll" aria-label="Piano roll"></div>
+            <div class="table-scroll sing-score">
+              <table aria-label="Melody notes">
+                <thead><tr><th scope="col">#</th><th scope="col">Note</th><th scope="col">Beats</th><th scope="col">Syllable</th><th scope="col">Edit</th></tr></thead>
+                <tbody id="sing-notes"></tbody>
+              </table>
+            </div>
+          </div>
+          <div><button id="sing-render" class="primary job-action" type="submit">Render singing</button></div>
+        </form>
+        <div id="sing-output" class="stack" hidden>
+          <audio id="sing-player" controls preload="metadata" aria-label="Singing playback"></audio>
+          <a id="sing-download" download>Download singing WAV</a>
+        </div>
+      </section>
     </div>
     <div class="stack">
       <section class="stack" aria-labelledby="job-heading">
@@ -180,16 +305,19 @@
     </div>
   </div>
 </template>
+<script src="/singing-editor.js"></script>
 <script>
   const el = id => document.getElementById(id);
   const audioUrl = file => '/audio?' + new URLSearchParams({file});
-  const labels = {speak: 'Generation', prepare: 'Preparation', train: 'Training', resume: 'Resumed training', evaluate: 'Evaluation', 'bind-voice': 'Voice binding', 'transcribe-reference': 'Reference transcription'};
+  const labels = {speak: 'Generation', sing: 'Singing render', prepare: 'Preparation', train: 'Training', resume: 'Resumed training', evaluate: 'Evaluation', 'bind-voice': 'Voice binding', 'transcribe-reference': 'Reference transcription', 'weight-space': 'Pitch experiment', 'resume-weight-space': 'Pitch experiment'};
   let inventory = {adapters: [], folders: {}, references: [], outputs: []};
   let lastJob = '';
   let submitting = false;
   let active = false;
   let uploading = false;
   let microphone = null;
+  let experiment = null;
+  let experimentRequest = 0;
   const recorders = [];
 
   const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
@@ -201,6 +329,7 @@
       button.tabIndex = selected ? 0 : -1;
       el(button.getAttribute('aria-controls')).hidden = !selected;
     }
+    if (tab.id === 'weight-tab') loadExperiment().catch(err => error(err.message));
   }
   for (const [index, tab] of tabs.entries()) {
     tab.onclick = () => showTab(tab);
@@ -259,6 +388,103 @@
     el('playback').hidden = false;
   }
 
+  function pitchValue(value, signed = false) {
+    if (!Number.isFinite(value)) return 'Unavailable';
+    return (signed && value > 0 ? '+' : '') + value.toFixed(2) + ' st';
+  }
+
+  function showCoordinateEffects() {
+    const fit = experiment?.fit;
+    const entries = fit?.axis_effects?.pitch_st || [];
+    el('weight-axes').replaceChildren(...entries.map(item => {
+      const row = document.createElement('tr');
+      row.insertCell().textContent = item.coordinate;
+      row.insertCell().textContent = pitchValue(item.mean_paired_delta, true);
+      return row;
+    }));
+    const test = fit?.mixture_test?.pitch_st;
+    el('weight-prediction').textContent = test?.test_pairs
+      ? `Reserved-mixture pitch error ${pitchValue(test.rmse)} · Zero-change error ${pitchValue(test.zero_change_rmse)}`
+      : 'Reserved-mixture pitch results are unavailable.';
+  }
+
+  function showComparison() {
+    const direction = el('weight-direction').value;
+    const caseId = el('weight-case').value;
+    const dose = el('weight-dose').value;
+    const validation = experiment?.validation?.[direction];
+    const pair = validation?.cases.find(row => row.case === caseId && row.dose === (dose === 'full' ? 1 : 0.5));
+    el('weight-validation').textContent = validation
+      ? `${validation.full_dose_passes} of ${validation.full_dose_cases} cases passed at full strength.`
+      : 'Held-out analysis is pending.';
+    const clips = experiment?.audio?.[caseId] || {};
+    const samples = [
+      ['Baseline', 'baseline', null],
+      ['Positive edit', `${direction}-${dose}-plus`, pair?.positive_delta?.pitch_st],
+      ['Negative edit', `${direction}-${dose}-minus`, pair?.negative_delta?.pitch_st],
+    ];
+    el('weight-samples').replaceChildren(...samples.map(([label, trial, delta]) => {
+      const sample = document.createElement('div');
+      sample.className = 'sample stack';
+      const heading = document.createElement('strong');
+      heading.textContent = label;
+      const detail = document.createElement('span');
+      detail.className = 'hint';
+      const file = clips[trial];
+      sample.append(heading);
+      if (file) {
+        const player = document.createElement('audio');
+        player.controls = true;
+        player.preload = 'none';
+        player.setAttribute('aria-label', label);
+        player.src = audioUrl(file);
+        sample.append(player);
+      }
+      if (!file || trial !== 'baseline' && pair) {
+        detail.textContent = file ? pitchValue(delta, true) : 'Audio unavailable';
+        sample.append(detail);
+      }
+      return sample;
+    }));
+  }
+
+  async function loadExperiment() {
+    const version = ++experimentRequest;
+    const name = el('weight-experiment').value;
+    experiment = null;
+    el('weight-fit').hidden = el('weight-comparison').hidden = el('weight-resume-row').hidden = true;
+    el('weight-samples').replaceChildren();
+    el('weight-summary').textContent = name ? 'Loading experiment…' : 'Saved results appear here.';
+    if (!name) return;
+    try {
+      const results = await request('/api/experiment?' + new URLSearchParams({name}));
+      if (version !== experimentRequest) return;
+      experiment = results;
+    } catch (err) {
+      if (version === experimentRequest) el('weight-summary').textContent = err.message;
+      return;
+    }
+    const {fit, report, cases} = experiment;
+    const summary = [experiment.adapter, `${experiment.coordinates} coordinates`, `${experiment.perturbations} discovery edits`];
+    if (report) {
+      const passed = report.passed_acoustic_screen.filter(key => (fit?.directions?.[key]?.target || key) === 'pitch_st').length;
+      summary.push(passed ? `${passed} pitch directions passed at full strength` : 'No pitch direction passed at full strength');
+      if (report.failed_renders) summary.push(`${report.failed_renders} failed renders`);
+    } else summary.push('Experiment incomplete');
+    el('weight-summary').textContent = summary.join(' · ');
+    el('weight-resume-row').hidden = Boolean(report);
+    el('weight-fit').hidden = !fit?.axis_effects?.pitch_st?.length;
+    showCoordinateEffects();
+    const directions = Object.entries(fit?.directions || {}).filter(([key, dir]) => (dir.target || key) === 'pitch_st');
+    select('weight-direction', directions.map(([key, dir]) => [
+      key, dir.coordinate ? `Single coordinate · ${dir.coordinate}` : 'Learned pitch direction',
+    ]), 'pitch_st');
+    select('weight-case', cases.map(item => [item.id, `${item.text} · ${item.reference}`]));
+    el('weight-comparison').hidden = !directions.length || !cases.length;
+    if (!el('weight-comparison').hidden) showComparison();
+    updateButtons();
+  }
+
   async function refresh() {
     inventory = await request('/api/inventory');
     const models = inventory.adapters.map(item => [item.path, item.path]);
@@ -273,6 +499,13 @@
     select('folder', Object.keys(inventory.folders).map(folder => [folder, folder]), 'Mitra');
     if (!el('folder').options.length) el('upload-options').open = true;
     select('reference', [['', 'Use default voice'], ...inventory.references.map(item => [item.path, item.label])], '');
+    select('weight-adapter', [['', 'Choose an adapter'], ...models], '');
+    const refs = inventory.references.map(item => [item.path, item.label]);
+    singing.setVoices(inventory.adapters, inventory.references);
+    for (const id of ['weight-reference', 'weight-holdout', 'weight-holdout-extra']) {
+      select(id, [['', id.endsWith('extra') ? 'None' : 'Choose a reference'], ...refs], '');
+    }
+    select('weight-experiment', (inventory.experiments || []).map(name => [name, name]));
     voiceHint();
     if (firstLoad) showReferenceIfNeeded();
     el('empty').hidden = inventory.outputs.length > 0;
@@ -288,11 +521,15 @@
       row.append(playButton, download);
       return row;
     }));
+    updateButtons();
   }
 
   function updateButtons() {
     const busy = active || submitting || uploading || Boolean(microphone);
     document.querySelectorAll('.job-action').forEach(button => button.disabled = busy);
+    singing.update(busy);
+    el('weight-start').disabled = busy || !el('weight-form').checkValidity();
+    el('weight-resume').disabled = busy || !experiment || Boolean(experiment.report);
     el('upload').disabled = busy || !el('upload-files').files.length;
     el('upload-files').disabled = uploading;
     el('upload-folder').disabled = uploading;
@@ -541,8 +778,14 @@
     if (!active && job.id !== lastJob) {
       lastJob = job.id;
       if (job.action === 'speak' && job.status === 'done' && job.output) play(job.output);
+      if (job.action === 'sing' && job.status === 'done' && job.output) singing.play(job.output);
       if (job.status === 'failed') el('job-details').open = true;
       await refresh();
+      if ((job.action === 'weight-space' || job.action === 'resume-weight-space')
+          && inventory.experiments?.includes(job.output)) {
+        el('weight-experiment').value = job.output;
+        await loadExperiment();
+      }
       if (job.action === 'transcribe-reference' && inventory.references.some(item => item.path === job.output)) {
         el('reference-options').open = true;
         selectReference(job.output);
@@ -551,7 +794,7 @@
     }
   }
 
-  async function start(action) {
+  async function start(action, fields = {}) {
     error('');
     submitting = true;
     updateButtons();
@@ -567,7 +810,7 @@
           referenceText: action === 'speak' && el('reference').value ? el('reference-text').value : '',
           pronunciation: action === 'speak' ? el('pronunciation').value : '',
           longerPhrases: action === 'speak' && el('longer-phrases').checked,
-          folder: el('folder').value, run: el('run').value.trim(), steps: el('steps').valueAsNumber,
+          folder: el('folder').value, run: el('run').value.trim(), steps: el('steps').valueAsNumber, ...fields,
         }),
       });
       await poll();
@@ -575,7 +818,23 @@
     finally { submitting = false; updateButtons(); }
   }
 
+  const singing = createSingingEditor({start, audioUrl});
   el('voice-form').onsubmit = event => { event.preventDefault(); start('speak'); };
+  el('weight-form').oninput = updateButtons;
+  el('weight-form').onsubmit = event => {
+    event.preventDefault();
+    start('weight-space', {
+      adapter: el('weight-adapter').value, reference: el('weight-reference').value,
+      holdouts: [el('weight-holdout').value, el('weight-holdout-extra').value].filter(Boolean),
+      discoveryText: el('weight-discovery-text').value, holdoutText: el('weight-holdout-text').value,
+      step: el('weight-step').valueAsNumber, seed: el('weight-seed').valueAsNumber,
+      maxTokens: el('weight-max-tokens').valueAsNumber,
+    });
+  };
+  el('weight-experiment').onchange = loadExperiment;
+  for (const id of ['weight-case', 'weight-direction', 'weight-dose']) el(id).onchange = showComparison;
+  el('weight-refresh').onclick = () => refresh().then(loadExperiment).catch(err => error(err.message));
+  el('weight-resume').onclick = () => start('resume-weight-space', {experiment: el('weight-experiment').value});
   el('train-form').onsubmit = event => event.preventDefault();
   el('upload-files').onchange = updateButtons;
   el('upload').onclick = () => uploadRecordings(Array.from(el('upload-files').files));
@@ -603,7 +862,10 @@
       await poll();
     } catch (err) { error(err.message); }
   };
-  refresh().then(poll).catch(err => error(err.message));
+  refresh().then(async () => {
+    if (!el('weight-panel').hidden) await loadExperiment();
+    await poll();
+  }).catch(err => error(err.message));
   async function watch() {
     try { await poll(); } catch (err) { error(err.message); }
     setTimeout(watch, 1000);
