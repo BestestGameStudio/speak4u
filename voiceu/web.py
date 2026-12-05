@@ -380,6 +380,8 @@ class Handler(BaseHTTPRequestHandler):
         target = urlsplit(self.path)
         if target.path == "/":
             self.respond(200, Path(__file__).with_name("web.html").read_bytes(), "text/html; charset=utf-8")
+        elif target.path == "/recorder-worklet.js":
+            self.respond(200, Path(__file__).with_name("recorder-worklet.js").read_bytes(), "text/javascript; charset=utf-8")
         elif target.path == "/api/inventory":
             self.json(self.workspace.inventory())
         elif target.path == "/api/job":

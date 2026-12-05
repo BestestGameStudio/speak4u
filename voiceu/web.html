@@ -79,6 +79,7 @@
                 <input id="reference-upload-file" type="file" accept=".wav,.m4a,.mp3,.flac,.aiff,.aif,.ogg">
               </label>
               <div><button id="reference-upload" type="button" disabled>Upload and transcribe</button></div>
+              <div id="reference-recorder"></div>
               <label id="reference-transcript" hidden>Reference transcript (optional)
                 <span class="hint">Prepared and uploaded clips fill this in. Correct it to match the WAV, or clear it to use audio alone.</span>
                 <textarea id="reference-text" class="short-input" rows="2" maxlength="2000"></textarea>
@@ -117,7 +118,7 @@
           <label>Recordings folder<select id="folder"></select></label>
           <p id="folder-hint" class="hint"></p>
           <details id="upload-options" class="options">
-            <summary>Upload recordings</summary>
+            <summary>Add recordings</summary>
             <div class="stack">
               <label>New folder name (optional)
                 <input id="upload-folder" maxlength="80" placeholder="Leave blank to use the selected folder">
@@ -126,6 +127,7 @@
                 <input id="upload-files" type="file" multiple accept=".wav,.m4a,.mp3,.flac,.aiff,.aif,.ogg">
               </label>
               <div><button id="upload" type="button" disabled>Upload files</button></div>
+              <div id="training-recorder"></div>
               <p id="upload-status" class="hint" role="status"></p>
             </div>
           </details>
@@ -163,6 +165,21 @@
     </div>
   </div>
 </main>
+<template id="recorder-template">
+  <div class="stack">
+    <div class="row">
+      <button type="button" data-record>Record with microphone</button>
+      <span class="hint" data-record-status role="status">Up to 30 seconds</span>
+    </div>
+    <div class="stack" data-preview hidden>
+      <audio controls aria-label="Recording preview"></audio>
+      <div class="row">
+        <button type="button" data-keep></button>
+        <button type="button" data-discard>Discard</button>
+      </div>
+    </div>
+  </div>
+</template>
 <script>
   const el = id => document.getElementById(id);
   const audioUrl = file => '/audio?' + new URLSearchParams({file});
@@ -172,9 +189,12 @@
   let submitting = false;
   let active = false;
   let uploading = false;
+  let microphone = null;
+  const recorders = [];
 
   const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
   function showTab(tab) {
+    if (microphone && microphone.panel !== tab.getAttribute('aria-controls')) microphone.stop();
     for (const button of tabs) {
       const selected = button === tab;
       button.setAttribute('aria-selected', selected);
@@ -223,7 +243,7 @@
       ? 'Clips are ready. Review the transcripts before training.' : 'Prepare clips before training.';
     el('bind').hidden = !item;
     el('reference-transcript').hidden = !el('reference').value;
-    el('bind').disabled = active || submitting || uploading || !item || !el('reference').value;
+    el('bind').disabled = active || submitting || uploading || Boolean(microphone) || !item || !el('reference').value;
   }
 
   function showReferenceIfNeeded() {
@@ -271,12 +291,13 @@
   }
 
   function updateButtons() {
-    const busy = active || submitting || uploading;
+    const busy = active || submitting || uploading || Boolean(microphone);
     document.querySelectorAll('.job-action').forEach(button => button.disabled = busy);
     el('upload').disabled = busy || !el('upload-files').files.length;
     el('upload-files').disabled = uploading;
     el('upload-folder').disabled = uploading;
     el('reference-upload').disabled = busy || !el('reference-upload-file').files.length;
+    for (const recorder of recorders) recorder.update(busy);
     voiceHint();
   }
 
@@ -287,9 +308,8 @@
     voiceHint();
   }
 
-  async function uploadReference() {
-    const file = el('reference-upload-file').files[0];
-    if (!file) return;
+  async function uploadReference(file) {
+    if (!file) return false;
     error('');
     uploading = true;
     updateButtons();
@@ -301,22 +321,23 @@
       });
       el('reference-upload-file').value = '';
       await poll();
+      return true;
     } catch (err) {
       el('status').textContent = 'Reference upload failed';
       error(err.message);
+      return false;
     } finally {
       uploading = false;
       updateButtons();
     }
   }
 
-  async function uploadRecordings() {
+  async function uploadRecordings(files) {
     const folder = el('upload-folder').value.trim() || el('folder').value;
-    const files = Array.from(el('upload-files').files);
     const status = el('upload-status');
     if (!folder) {
       status.textContent = 'Enter a new folder name to upload these recordings.';
-      return;
+      return false;
     }
     uploading = true;
     updateButtons();
@@ -355,6 +376,144 @@
       uploading = false;
       updateButtons();
     }
+    return saved > 0;
+  }
+
+  function recordingFile(samples, rate) {
+    const wav = new DataView(new ArrayBuffer(44 + samples.length * 2));
+    function tag(offset, text) {
+      for (let i = 0; i < text.length; i++) wav.setUint8(offset + i, text.charCodeAt(i));
+    }
+    tag(0, 'RIFF');
+    wav.setUint32(4, wav.byteLength - 8, true);
+    tag(8, 'WAVEfmt ');
+    wav.setUint32(16, 16, true);
+    wav.setUint16(20, 1, true);
+    wav.setUint16(22, 1, true);
+    wav.setUint32(24, rate, true);
+    wav.setUint32(28, rate * 2, true);
+    wav.setUint16(32, 2, true);
+    wav.setUint16(34, 16, true);
+    tag(36, 'data');
+    wav.setUint32(40, samples.length * 2, true);
+    for (let i = 0; i < samples.length; i++) {
+      const sample = Math.max(-1, Math.min(1, samples[i]));
+      wav.setInt16(44 + i * 2, sample * (sample < 0 ? 32768 : 32767), true);
+    }
+    return new File([wav], 'Recording ' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.wav',
+                    {type: 'audio/wav'});
+  }
+
+  function addRecorder(id, keepLabel, save) {
+    const root = el(id);
+    root.append(el('recorder-template').content.cloneNode(true));
+    const record = root.querySelector('[data-record]');
+    const status = root.querySelector('[data-record-status]');
+    const preview = root.querySelector('[data-preview]');
+    const player = preview.querySelector('audio');
+    const keep = preview.querySelector('[data-keep]');
+    const discard = preview.querySelector('[data-discard]');
+    keep.textContent = keepLabel;
+    let take = null;
+    let previewUrl = '';
+    const recorder = {
+      update(busy) {
+        const ownMic = microphone?.record === record;
+        record.disabled = ownMic ? !microphone.node : busy || Boolean(microphone) || Boolean(take);
+        keep.disabled = busy || Boolean(microphone);
+        discard.disabled = uploading;
+      },
+    };
+    function clearTake() {
+      player.removeAttribute('src');
+      player.load();
+      URL.revokeObjectURL(previewUrl);
+      previewUrl = '';
+      take = null;
+      preview.hidden = true;
+      status.textContent = 'Up to 30 seconds';
+    }
+    discard.onclick = () => { clearTake(); updateButtons(); };
+    keep.onclick = async () => {
+      if (take && await save(take)) clearTake();
+      updateButtons();
+    };
+    record.onclick = async () => {
+      if (microphone?.record === record) { microphone.stop(); return; }
+      const mic = {record, panel: root.closest('[role="tabpanel"]').id, context: null,
+                   stream: null, node: null, timer: null, stopTimer: null, stopped: false};
+      function cleanup() {
+        clearInterval(mic.timer);
+        clearTimeout(mic.stopTimer);
+        mic.stream?.getTracks().forEach(track => track.stop());
+        mic.node?.port.close();
+        if (mic.context && mic.context.state !== 'closed') mic.context.close().catch(() => {});
+        if (microphone === mic) microphone = null;
+        record.textContent = 'Record with microphone';
+        updateButtons();
+      }
+      mic.stop = () => {
+        if (mic.stopped) return;
+        mic.stopped = true;
+        if (mic.node) {
+          mic.node.port.postMessage('stop');
+          mic.stopTimer = setTimeout(() => {
+            cleanup();
+            status.textContent = 'The microphone stopped sending audio. Try again.';
+          }, 1500);
+        }
+      };
+      microphone = mic;
+      updateButtons();
+      status.textContent = 'Waiting for microphone…';
+      try {
+        const Audio = window.AudioContext || window.webkitAudioContext;
+        if (!Audio || !navigator.mediaDevices?.getUserMedia) {
+          throw new Error('Microphone recording is unavailable in this browser.');
+        }
+        mic.context = new Audio();
+        await mic.context.resume();
+        if (!mic.context.audioWorklet) throw new Error('This browser doesn’t support the microphone recorder.');
+        await mic.context.audioWorklet.addModule('/recorder-worklet.js');
+        if (mic.stopped) { cleanup(); return; }
+        mic.stream = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1}});
+        if (mic.stopped) { cleanup(); return; }
+        mic.node = new AudioWorkletNode(mic.context, 'voiceu-recorder', {
+          channelCount: 1, channelCountMode: 'explicit', processorOptions: {seconds: 30},
+        });
+        const rate = mic.context.sampleRate;
+        mic.node.port.onmessage = ({data: samples}) => {
+          cleanup();
+          if (!samples.length) { status.textContent = 'No audio captured. Try again.'; return; }
+          take = recordingFile(samples, rate);
+          previewUrl = URL.createObjectURL(take);
+          player.src = previewUrl;
+          preview.hidden = false;
+          status.textContent = 'Recorded ' + (samples.length / rate).toFixed(1) + ' seconds';
+          updateButtons();
+        };
+        mic.node.onprocessorerror = () => {
+          cleanup();
+          status.textContent = 'Recording stopped unexpectedly. Try again.';
+        };
+        const source = mic.context.createMediaStreamSource(mic.stream);
+        source.connect(mic.node).connect(mic.context.destination);
+        mic.stream.getTracks().forEach(track => track.addEventListener('ended', mic.stop));
+        record.textContent = 'Stop recording';
+        const start = performance.now();
+        status.textContent = 'Recording 0 / 30 s';
+        mic.timer = setInterval(() => {
+          const seconds = Math.min(30, Math.floor((performance.now() - start) / 1000));
+          const message = 'Recording ' + seconds + ' / 30 s';
+          if (status.textContent !== message) status.textContent = message;
+        }, 250);
+        updateButtons();
+      } catch (err) {
+        cleanup();
+        status.textContent = err.name === 'NotAllowedError' ? 'Allow microphone access and try again.' : err.message;
+      }
+    };
+    recorders.push(recorder);
   }
 
   async function poll() {
@@ -419,9 +578,14 @@
   el('voice-form').onsubmit = event => { event.preventDefault(); start('speak'); };
   el('train-form').onsubmit = event => event.preventDefault();
   el('upload-files').onchange = updateButtons;
-  el('upload').onclick = uploadRecordings;
+  el('upload').onclick = () => uploadRecordings(Array.from(el('upload-files').files));
   el('reference-upload-file').onchange = updateButtons;
-  el('reference-upload').onclick = uploadReference;
+  el('reference-upload').onclick = () => uploadReference(el('reference-upload-file').files[0]);
+  addRecorder('reference-recorder', 'Use and transcribe', uploadReference);
+  addRecorder('training-recorder', 'Save to recordings', file => uploadRecordings([file]));
+  addEventListener('pagehide', () => {
+    microphone?.stream?.getTracks().forEach(track => track.stop());
+  });
   for (const button of document.querySelectorAll('[data-action]')) button.onclick = () => start(button.dataset.action);
   el('folder').onchange = voiceHint;
   el('reference').onchange = () => selectReference(el('reference').value);

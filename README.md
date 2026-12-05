@@ -20,7 +20,7 @@ Set `RUN` to a new directory for a separate training run. The default output for
 
 ## Use the browser UI
 
-Run `make ui` and open [Voiceu Studio](http://127.0.0.1:8765). In **Generate**, choose a voice, enter text, and click **Generate speech**. In **Train → Upload recordings**, select an existing folder or enter a new folder name, choose your audio files, and click **Upload files**. Studio saves them under `VoiceRecordings/` and selects the folder. Click **Prepare clips** to segment and transcribe the files before training. Progress stays visible in either tab.
+Run `make ui` and open [Voiceu Studio](http://127.0.0.1:8765). In **Generate**, choose a voice, enter text, and click **Generate speech**. In **Train → Add recordings**, select an existing folder or enter a new folder name. Upload audio files or click **Record with microphone** to capture up to 30 seconds. Preview your take and click **Save to recordings**. Studio saves the audio under `VoiceRecordings/` and selects the folder. Click **Prepare clips** to segment and transcribe it before training. Progress stays visible in either tab.
 
 - `VoiceRecordings/<name>/` contains the source recordings.
 - `data/<name>/` contains the prepared clips and transcript manifest.
@@ -94,7 +94,7 @@ New adapters save speaker tokens from a training clip. When you run `speak --ada
 voiceu bind-voice ./runs/voice-01/final_adapter ./voice-reference.wav
 ```
 
-In Studio, open **Generate → Reference audio** to select a prepared clip or upload up to 30 seconds of speech. Voiceu transcribes uploaded audio with local Whisper, then selects the new WAV and fills **Reference transcript**. Select **Spark-TTS base model** for voice cloning without training. Correct the transcript to match the clip, or clear it to use the WAV alone. In the CLI, use `--reference` and optionally `--reference-text` to match a specific clip and its delivery. An inaccurate transcript can cut speech short.
+In Studio, open **Generate → Reference audio** to select a prepared clip, upload one, or record up to 30 seconds with your microphone. Click **Use and transcribe** after previewing a recording. Voiceu runs local Whisper, then selects the new WAV and fills **Reference transcript**. Select **Spark-TTS base model** for voice cloning without training. Correct the transcript to match the clip, or clear it to use the WAV alone. In the CLI, use `--reference` and optionally `--reference-text` to match a specific clip and its delivery. An inaccurate transcript can cut speech short.
 
 `evaluate` uses the first training clip and its transcript as a voice prompt for both the adapted model and the zero-shot base model. It generates speech for each held-out transcript and indexes the original recording and both generated WAVs in `comparisons.csv` for listening comparisons. If the manifest has no validation clips, assign a separate source recording to validation before training.
 

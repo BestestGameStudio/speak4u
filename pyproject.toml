@@ -16,4 +16,4 @@ voiceu = "voiceu.cli:main"
 packages = ["voiceu"]
 
 [tool.setuptools.package-data]
-voiceu = ["web.html"]
+voiceu = ["web.html", "recorder-worklet.js"]
