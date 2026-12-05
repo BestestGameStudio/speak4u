@@ -2,6 +2,22 @@
 
 A local CLI for preparing personal speech recordings, fine-tuning Spark-TTS 0.5B with MLX LoRA, synthesizing speech, and producing held-out comparisons.
 
+## Run with Make
+
+Run `make` to see the shortcuts. The defaults use `VoiceRecordings/Mitra`, `data/Mitra`, and `runs/mitra`. Make uses the project's `.venv` directly. For a fresh checkout, install `ffmpeg` and run `make setup` first.
+
+```sh
+make speak TEXT="Hello from my Mac" OUT=hello.wav OFFLINE=1
+make speak TEXT_FILE=script.txt OUT=reading.wav
+make prepare VOICE=Mitra LANGUAGE=en CLIP_SECONDS=8
+make train STEPS=200 RUN=runs/mitra-v2
+make resume RUN=runs/mitra-v2 STEPS=50
+make evaluate RUN=runs/mitra-v2
+make args CMD=speak
+```
+
+Set `RUN` to a new directory for a separate training run. The default output for `make speak` is `speech.wav` inside the selected run. Use `TEXT_FILE` for long passages or text with shell punctuation. `make evaluate` needs validation clips in the manifest.
+
 ## Compatibility
 
 The current mlx-tune project documents native MLX TTS fine-tuning for `mlx-community/Spark-TTS-0.5B-bf16`, including BiCodec at 16 kHz. Its Spark example uses LoRA rank 16, batch size 1, learning rate `2e-4`, and gradient accumulation 4. Spark-TTS's own repository provides inference code and says its training code is unreleased, so training here uses mlx-tune's independent MLX implementation. The model is 0.5B parameters, but 16 GB memory is shared by macOS and the GPU; close memory-heavy applications and start with short sequences and modest datasets.
@@ -57,6 +73,14 @@ voiceu evaluate ./data/manifest.jsonl ./runs/voice-01/final_adapter ./runs/voice
 ```
 
 `speak` splits long passages at sentence boundaries and breaks sentences longer than 20 words into shorter segments. It joins the segments into one WAV with brief pauses. The `--max-tokens` limit applies to each segment.
+
+New adapters save speaker tokens from a training clip. When you run `speak --adapter`, Spark uses those tokens to keep the same voice throughout the passage. You can attach a voice to an older adapter once, using a clean clip from that speaker:
+
+```sh
+voiceu bind-voice ./runs/voice-01/final_adapter ./voice-reference.wav
+```
+
+You can also pass `--reference` to use a specific recording for a single synthesis run.
 
 `evaluate` uses the first training clip and its transcript as a voice prompt for both the adapted model and the zero-shot base model. It generates speech for each held-out transcript and indexes the original recording and both generated WAVs in `comparisons.csv` for listening comparisons. If the manifest has no validation clips, assign a separate source recording to validation before training.
 

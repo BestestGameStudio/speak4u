@@ -16,6 +16,8 @@ import soundfile as sf
 
 MODEL_ID = "mlx-community/Spark-TTS-0.5B-bf16"
 SAMPLE_RATE = 16_000
+SPEAKER_TOKEN_COUNT = 32
+SPEAKER_TOKEN_FILE = "speaker_tokens.json"
 LORA_TARGETS = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
 
 
@@ -124,6 +126,35 @@ def _load_spark(model_path: str, max_seq_length: int):
     return model, spark.tokenizer
 
 
+def _encode_speaker(spark, audio):
+    tokens, _ = spark._audio_tokenizer.tokenize(str(audio))
+    return _validate_speaker_tokens(np.asarray(tokens).reshape(-1).tolist())
+
+
+def _validate_speaker_tokens(tokens):
+    if (
+        not isinstance(tokens, list) or len(tokens) != SPEAKER_TOKEN_COUNT
+        or any(type(token) is not int or not 0 <= token < 4096 for token in tokens)
+    ):
+        raise SystemExit("Expected 32 valid Spark-TTS speaker tokens.")
+    return tokens
+
+
+def _save_speaker_tokens(adapter, tokens):
+    (adapter / SPEAKER_TOKEN_FILE).write_text(json.dumps(tokens) + "\n", encoding="utf-8")
+
+
+def bind_voice(args):
+    directory = Path(args.adapter).expanduser()
+    try:
+        config = json.loads((directory / "adapter_config.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise SystemExit(f"No adapter config in {directory}") from None
+    model, _ = _load_spark(args.model or config["model_name"], 1024)
+    _save_speaker_tokens(directory, _encode_speaker(model.full_model, Path(args.reference).expanduser()))
+    print(f"Saved speaker tokens in {directory / SPEAKER_TOKEN_FILE}")
+
+
 def train(args: argparse.Namespace) -> None:
     if sys.platform != "darwin" or not os.uname().machine == "arm64":
         raise SystemExit("Spark-TTS MLX training requires Apple silicon running macOS")
@@ -143,6 +174,7 @@ def train(args: argparse.Namespace) -> None:
         _load_adapter(model, args.resume)
     else:
         FastTTSModel.get_peft_model(model, r=args.rank, lora_alpha=args.rank, target_modules=LORA_TARGETS)
+    speaker_tokens = _encode_speaker(model.full_model, training[0]["audio"])
     collator = TTSDataCollator(model=model, tokenizer=tokenizer, max_seq_length=args.max_seq_length)
 
     def collate_local_wavs(samples):
@@ -170,10 +202,13 @@ def train(args: argparse.Namespace) -> None:
         if model._lora_applied:
             path = output / "checkpoints" / "adapter-interrupted"
             model.save_pretrained(str(path))
+            _save_speaker_tokens(path, speaker_tokens)
             print(f"\nAdapter checkpoint saved to {path}; resume with --resume {path}")
         raise SystemExit(130)
     adapter_dir = output / "final_adapter"
     model.save_pretrained(str(adapter_dir))
+    _save_speaker_tokens(adapter_dir, speaker_tokens)
+    _save_speaker_tokens(output / "adapters", speaker_tokens)
     (output / "run.json").write_text(json.dumps({"model": args.model, "rank": model.lora_config["r"], "learning_rate": args.learning_rate, "gradient_accumulation": args.gradient_accumulation, "steps": args.steps, "train_clips": len(training), "metrics": result.metrics}, indent=2, default=str), encoding="utf-8")
     print(f"Adapter saved to {adapter_dir}")
 
@@ -230,7 +265,7 @@ def _generate_without_reference(spark, text, speaker, max_tokens, voice_tokens):
             int(token) for token in re.findall(r"<\|bicodec_global_(\d+)\|>", output)
         ]
         speech_ids = [int(token) for token in re.findall(r"<\|bicodec_semantic_(\d+)\|>", output)]
-        if len(speaker_ids) == 32 and speech_ids and len(ids) < max_tokens:
+        if len(speaker_ids) == SPEAKER_TOKEN_COUNT and speech_ids and len(ids) < max_tokens:
             audio = spark._audio_tokenizer.detokenize(
                 mx.array([speaker_ids], dtype=mx.int32), mx.array([speech_ids], dtype=mx.int32),
             )
@@ -242,9 +277,8 @@ def _generate_without_reference(spark, text, speaker, max_tokens, voice_tokens):
     )
 
 
-def _write_speech(spark, text, output, *, reference=None, reference_text=None, speaker=None, max_tokens=1250):
+def _write_speech(spark, text, output, *, reference=None, reference_text=None, speaker=None, max_tokens=1250, voice_tokens=None):
     chunks = []
-    voice_tokens = None
     pause = np.zeros(int(spark.sample_rate * 0.15), dtype=np.float32)
     for segment in _speech_segments(text):
         if chunks:
@@ -267,10 +301,19 @@ def _write_speech(spark, text, output, *, reference=None, reference_text=None, s
 
 
 def synthesize(args: argparse.Namespace) -> None:
+    voice_tokens = None
+    if args.adapter and not args.reference and not args.speaker:
+        voice_path = Path(args.adapter).expanduser() / SPEAKER_TOKEN_FILE
+        if not voice_path.is_file():
+            raise SystemExit(
+                "This adapter has no saved speaker tokens. Supply --reference or run "
+                "voiceu bind-voice ADAPTER_DIR REFERENCE.wav once."
+            )
+        voice_tokens = _validate_speaker_tokens(json.loads(voice_path.read_text(encoding="utf-8")))
     model = _load_for_inference(args, args.adapter)
     _write_speech(model, args.text, Path(args.output).expanduser(),
                   reference=args.reference, reference_text=args.reference_text,
-                  speaker=args.speaker, max_tokens=args.max_tokens)
+                  speaker=args.speaker, max_tokens=args.max_tokens, voice_tokens=voice_tokens)
 
 
 def evaluate(args: argparse.Namespace) -> None:
@@ -308,6 +351,11 @@ def evaluate(args: argparse.Namespace) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(prog="voiceu", description="Local Spark-TTS fine-tuning and inference")
     sub = parser.add_subparsers(dest="command", required=True)
+    b = sub.add_parser("bind-voice", help="Save speaker tokens for an existing adapter using a reference clip")
+    b.add_argument("adapter")
+    b.add_argument("reference")
+    b.add_argument("--model", help="Override the base model recorded in the adapter config")
+    b.set_defaults(func=bind_voice)
     p = sub.add_parser("prepare", help="Segment recordings and transcribe clips locally with MLX Whisper")
     p.add_argument("input"); p.add_argument("output")
     p.add_argument("--clip-seconds", type=int, default=8); p.add_argument("--min-seconds", type=int, default=3)
