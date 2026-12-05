@@ -7,7 +7,7 @@ import json
 import math
 import os
 import re
-import signal
+import subprocess
 import sys
 from pathlib import Path
 
@@ -16,6 +16,7 @@ import soundfile as sf
 
 MODEL_ID = "mlx-community/Spark-TTS-0.5B-bf16"
 SAMPLE_RATE = 16_000
+LORA_TARGETS = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
 
 
 def _stable_split(source: str, validation_percent: int) -> str:
@@ -41,7 +42,11 @@ def prepare(args: argparse.Namespace) -> None:
     out.mkdir(parents=True, exist_ok=True)
     wav_dir = out / "clips"
     wav_dir.mkdir(exist_ok=True)
-    sources = sorted(p for p in root.rglob("*") if p.suffix.lower() in {".wav", ".flac", ".aiff", ".aif", ".ogg", ".mp3", ".m4a"})
+    sources = sorted(
+        p for p in root.rglob("*")
+        if p.is_file() and not p.resolve().is_relative_to(wav_dir.resolve())
+        and p.suffix.lower() in {".wav", ".flac", ".aiff", ".aif", ".ogg", ".mp3", ".m4a"}
+    )
     if not sources:
         raise SystemExit(f"No supported audio recordings found in {root}")
     manifest = out / "manifest.jsonl"
@@ -49,8 +54,16 @@ def prepare(args: argparse.Namespace) -> None:
     max_frames = args.clip_seconds * SAMPLE_RATE
     min_frames = args.min_seconds * SAMPLE_RATE
     for source in sources:
-        audio, rate = sf.read(source, dtype="float32", always_2d=True)
-        mono = audio.mean(axis=1)
+        if source.suffix.lower() == ".m4a":
+            decoded = subprocess.run(
+                ["ffmpeg", "-v", "error", "-nostdin", "-i", str(source),
+                 "-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "f32le", "pipe:1"],
+                check=True, stdout=subprocess.PIPE,
+            )
+            mono, rate = np.frombuffer(decoded.stdout, dtype="<f4"), SAMPLE_RATE
+        else:
+            audio, rate = sf.read(source, dtype="float32", always_2d=True)
+            mono = audio.mean(axis=1)
         if rate != SAMPLE_RATE:
             # scipy's polyphase resampler keeps preprocessing lightweight and deterministic.
             from scipy.signal import resample_poly
@@ -84,11 +97,37 @@ def _read_manifest(path: Path) -> list[dict]:
     return rows
 
 
+def _load_adapter(model, path: str) -> None:
+    from mlx_tune import FastTTSModel
+
+    directory = Path(path).expanduser()
+    config = json.loads((directory / "adapter_config.json").read_text(encoding="utf-8"))
+    parameters = config["lora_parameters"]
+    FastTTSModel.get_peft_model(
+        model, r=parameters["rank"], lora_alpha=parameters["alpha"],
+        target_modules=parameters["keys"], lora_dropout=parameters.get("dropout", 0.0),
+    )
+    model.load_adapter(str(directory))
+
+
+def _load_spark(model_path: str, max_seq_length: int):
+    from mlx_audio.tts import load
+    from mlx_tune.audio_profiles import TTS_PROFILES
+    from mlx_tune.tts import TTSModelWrapper
+
+    spark = load(str(Path(model_path).expanduser()), model_type="spark")
+    model = TTSModelWrapper(
+        model=spark.model, tokenizer=spark.tokenizer, codec=spark._audio_tokenizer,
+        model_name=model_path, codec_model_name=None, max_seq_length=max_seq_length,
+        profile=TTS_PROFILES["spark"], full_model=spark,
+    )
+    return model, spark.tokenizer
+
+
 def train(args: argparse.Namespace) -> None:
     if sys.platform != "darwin" or not os.uname().machine == "arm64":
         raise SystemExit("Spark-TTS MLX training requires Apple silicon running macOS")
     try:
-        from datasets import Audio, Dataset
         from mlx_tune import FastTTSModel, TTSSFTTrainer, TTSSFTConfig, TTSDataCollator
     except ImportError as exc:
         raise SystemExit("Install dependencies with: pip install -e .") from exc
@@ -97,78 +136,172 @@ def train(args: argparse.Namespace) -> None:
     training = [dict(audio=r["audio"], text=r["text"]) for r in rows if r.get("split") == "train"]
     if not training:
         raise SystemExit("Manifest has no training rows")
-    training = Dataset.from_list(training).cast_column("audio", Audio(sampling_rate=SAMPLE_RATE))
     output = Path(args.output).expanduser()
     output.mkdir(parents=True, exist_ok=True)
-    model, tokenizer = FastTTSModel.from_pretrained(args.model, max_seq_length=args.max_seq_length)
-    model = FastTTSModel.get_peft_model(model, r=args.rank, lora_alpha=args.rank, target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"])
+    model, tokenizer = _load_spark(args.model, args.max_seq_length)
     if args.resume:
-        # mlx-tune's Spark example documents adapter checkpoints, not optimizer-state
-        # resume. Continue from adapter weights with a fresh optimizer state.
-        model.load_adapter(args.resume)
-    collator = TTSDataCollator(model=model, tokenizer=tokenizer, text_column="text", audio_column="audio")
+        _load_adapter(model, args.resume)
+    else:
+        FastTTSModel.get_peft_model(model, r=args.rank, lora_alpha=args.rank, target_modules=LORA_TARGETS)
+    collator = TTSDataCollator(model=model, tokenizer=tokenizer, max_seq_length=args.max_seq_length)
+
+    def collate_local_wavs(samples):
+        batch = []
+        for sample in samples:
+            audio, rate = sf.read(sample["audio"], dtype="float32", always_2d=True)
+            if rate != SAMPLE_RATE or not 3 * rate <= len(audio) <= 10 * rate:
+                raise ValueError(f"Expected a 3–10 second 16 kHz WAV: {sample['audio']}")
+            batch.append({"text": sample["text"], "audio": {
+                "array": audio.mean(axis=1), "sampling_rate": rate,
+            }})
+        return collator(batch)
     config_kwargs = dict(
         output_dir=str(output), per_device_train_batch_size=1,
         gradient_accumulation_steps=args.gradient_accumulation,
         learning_rate=args.learning_rate, max_steps=args.steps,
         logging_steps=1,
         sample_rate=SAMPLE_RATE, train_on_completions=True,
-        dataloader_num_workers=0,
+        max_seq_length=args.max_seq_length,
     )
-    trainer = TTSSFTTrainer(model=model, tokenizer=tokenizer, data_collator=collator, train_dataset=training, args=TTSSFTConfig(**config_kwargs))
-    checkpoint_dir = output / "checkpoints"
-    checkpoint_dir.mkdir(exist_ok=True)
-    def save_checkpoint(signum=None, frame=None):
-        path = checkpoint_dir / "adapter-interrupted"
-        model.save_pretrained(str(path))
-        print(f"\nAdapter checkpoint saved to {path}; resume with --resume {path}")
-        if signum is not None:
-            raise KeyboardInterrupt
-    signal.signal(signal.SIGINT, save_checkpoint)
+    trainer = TTSSFTTrainer(model=model, tokenizer=tokenizer, data_collator=collate_local_wavs, train_dataset=training, args=TTSSFTConfig(**config_kwargs))
     try:
         result = trainer.train()
     except KeyboardInterrupt:
-        return
+        if model._lora_applied:
+            path = output / "checkpoints" / "adapter-interrupted"
+            model.save_pretrained(str(path))
+            print(f"\nAdapter checkpoint saved to {path}; resume with --resume {path}")
+        raise SystemExit(130)
     adapter_dir = output / "final_adapter"
     model.save_pretrained(str(adapter_dir))
-    (output / "run.json").write_text(json.dumps({"model": args.model, "rank": args.rank, "learning_rate": args.learning_rate, "gradient_accumulation": args.gradient_accumulation, "steps": args.steps, "train_clips": len(training), "metrics": result.metrics}, indent=2, default=str), encoding="utf-8")
+    (output / "run.json").write_text(json.dumps({"model": args.model, "rank": model.lora_config["r"], "learning_rate": args.learning_rate, "gradient_accumulation": args.gradient_accumulation, "steps": args.steps, "train_clips": len(training), "metrics": result.metrics}, indent=2, default=str), encoding="utf-8")
     print(f"Adapter saved to {adapter_dir}")
 
 
-def synthesize(args: argparse.Namespace) -> None:
+def _load_for_inference(args, adapter):
     try:
         from mlx_tune import FastTTSModel
     except ImportError as exc:
         raise SystemExit("Install mlx-tune with audio support first") from exc
-    model, tokenizer = FastTTSModel.from_pretrained(args.model, max_seq_length=args.max_seq_length)
-    if args.adapter:
-        model.load_adapter(args.adapter)
-    if args.reference:
-        raise SystemExit("mlx-tune's documented Spark-TTS inference API does not accept reference audio; prompt-audio cloning is not available in this CLI.")
+    model, _ = _load_spark(args.model, args.max_seq_length)
+    if adapter:
+        _load_adapter(model, adapter)
     FastTTSModel.for_inference(model)
-    waveform = model.generate(args.text, speaker=args.speaker, max_tokens=args.max_tokens)
-    sf.write(args.output, np.asarray(waveform).squeeze(), SAMPLE_RATE)
-    print(f"Wrote {args.output}")
+    return model.full_model
+
+
+def _speech_segments(text):
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text.strip()):
+        words = sentence.split()
+        for start in range(0, len(words), 20):
+            yield " ".join(words[start : start + 20])
+
+
+def _generate_without_reference(spark, text, speaker, max_tokens, voice_tokens):
+    import mlx.core as mx
+    from mlx_lm import stream_generate
+    from mlx_lm.sample_utils import make_logits_processors, make_sampler
+
+    tokenizer = spark.tokenizer
+    if voice_tokens is None:
+        prompt = spark.process_prompt_control(speaker or "male", "moderate", "moderate", text)
+    else:
+        global_tokens = "".join(f"<|bicodec_global_{token}|>" for token in voice_tokens)
+        prompt = (
+            f"<|task_tts|><|start_content|>{text}<|end_content|>"
+            f"<|start_global_token|>{global_tokens}<|end_global_token|><|start_semantic_token|>"
+        )
+    prompt_ids = tokenizer.encode(prompt, add_special_tokens=False)
+    sampler = make_sampler(temp=0.8, top_p=0.95, top_k=50)
+    logits_processors = make_logits_processors(repetition_penalty=1.3, repetition_context_size=20)
+    end_semantic = tokenizer.convert_tokens_to_ids("<|end_semantic_token|>")
+
+    for _ in range(3):
+        ids = []
+        for result in stream_generate(
+            spark.model, tokenizer, prompt=prompt_ids, max_tokens=max_tokens, sampler=sampler,
+            logits_processors=logits_processors,
+        ):
+            if result.token == end_semantic:
+                break
+            ids.append(result.token)
+        output = tokenizer.decode(ids, skip_special_tokens=False)
+        speaker_ids = voice_tokens or [
+            int(token) for token in re.findall(r"<\|bicodec_global_(\d+)\|>", output)
+        ]
+        speech_ids = [int(token) for token in re.findall(r"<\|bicodec_semantic_(\d+)\|>", output)]
+        if len(speaker_ids) == 32 and speech_ids and len(ids) < max_tokens:
+            audio = spark._audio_tokenizer.detokenize(
+                mx.array([speaker_ids], dtype=mx.int32), mx.array([speech_ids], dtype=mx.int32),
+            )
+            return audio, speaker_ids
+    raise SystemExit(
+        f"Spark-TTS could not finish the segment {text!r}. It generated "
+        f"{len(speaker_ids)} of 32 speaker tokens and {len(speech_ids)} speech tokens. "
+        "Try --reference with a clean voice clip or increase --max-tokens."
+    )
+
+
+def _write_speech(spark, text, output, *, reference=None, reference_text=None, speaker=None, max_tokens=1250):
+    chunks = []
+    voice_tokens = None
+    pause = np.zeros(int(spark.sample_rate * 0.15), dtype=np.float32)
+    for segment in _speech_segments(text):
+        if chunks:
+            chunks.append(pause)
+        if reference:
+            chunks.extend(
+                np.asarray(result.audio).reshape(-1)
+                for result in spark.generate(segment, ref_audio=reference, ref_text=reference_text,
+                                             max_tokens=max_tokens)
+            )
+        else:
+            audio, voice_tokens = _generate_without_reference(
+                spark, segment, speaker, max_tokens, voice_tokens,
+            )
+            chunks.append(np.asarray(audio).reshape(-1))
+    if not chunks or not any(chunk.size for chunk in chunks):
+        raise SystemExit("Spark-TTS produced no audio. Try a longer generation limit.")
+    sf.write(output, np.concatenate(chunks), spark.sample_rate)
+    print(f"Wrote {output}")
+
+
+def synthesize(args: argparse.Namespace) -> None:
+    model = _load_for_inference(args, args.adapter)
+    _write_speech(model, args.text, Path(args.output).expanduser(),
+                  reference=args.reference, reference_text=args.reference_text,
+                  speaker=args.speaker, max_tokens=args.max_tokens)
 
 
 def evaluate(args: argparse.Namespace) -> None:
-    rows = [r for r in _read_manifest(Path(args.manifest).expanduser()) if r.get("split") == "validation"]
+    manifest = _read_manifest(Path(args.manifest).expanduser())
+    rows = [r for r in manifest if r.get("split") == "validation"]
     if not rows:
         raise SystemExit("No held-out validation rows in manifest")
     out = Path(args.output).expanduser()
     out.mkdir(parents=True, exist_ok=True)
-    # Compare the adapted model with the base model on held-out text.
+    reference = next((r for r in manifest if r.get("split") == "train"), None)
+    if reference is None:
+        raise SystemExit("Evaluation needs a training clip to use as the separate voice reference")
+    if any(Path(row["audio"]).samefile(reference["audio"]) for row in rows):
+        raise SystemExit("The voice reference must be separate from the held-out clips")
+    comparisons = []
     for i, row in enumerate(rows):
         slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", row["text"][:32]).strip("_") or f"clip_{i}"
-        for name, adapter in (("adapted", args.adapter), ("base_model", None)):
-            ns = argparse.Namespace(model=args.model, max_seq_length=args.max_seq_length, adapter=adapter, text=row["text"], speaker=None, max_tokens=1250, reference=None, output=str(out / f"{i:04d}_{slug}_{name}.wav"))
-            synthesize(ns)
+        comparisons.append({
+            "text": row["text"], "reference": row["audio"], "voice_prompt": reference["audio"],
+            "adapted": f"{i:04d}_{slug}_adapted.wav", "zero_shot": f"{i:04d}_{slug}_zero_shot.wav",
+        })
+    for name, adapter in (("adapted", args.adapter), ("zero_shot", None)):
+        model = _load_for_inference(args, adapter)
+        for row in comparisons:
+            _write_speech(model, row["text"], out / row[name],
+                          reference=reference["audio"], reference_text=reference["text"])
+        del model
     with (out / "comparisons.csv").open("w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=["text", "reference", "adapted", "base_model"])
+        writer = csv.DictWriter(f, fieldnames=list(comparisons[0]))
         writer.writeheader()
-        for i, row in enumerate(rows):
-            slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", row["text"][:32]).strip("_") or f"clip_{i}"
-            writer.writerow({"text": row["text"], "reference": row["audio"], "adapted": f"{i:04d}_{slug}_adapted.wav", "base_model": f"{i:04d}_{slug}_base_model.wav"})
+        writer.writerows(comparisons)
     print(f"Wrote held-out comparison files to {out}")
 
 
@@ -191,15 +324,18 @@ def main() -> None:
     t.add_argument("--resume"); t.set_defaults(func=train)
     s = sub.add_parser("speak", help="Generate speech with a local model and optional adapter")
     s.add_argument("text"); s.add_argument("output"); s.add_argument("--model", default=MODEL_ID)
-    s.add_argument("--adapter"); s.add_argument("--reference", help="Reserved; documented mlx-tune Spark API does not yet support prompt audio")
-    s.add_argument("--speaker"); s.add_argument("--max-tokens", type=int, default=1250)
+    s.add_argument("--adapter"); s.add_argument("--reference", help="Reference WAV for voice cloning")
+    s.add_argument("--reference-text", help="Transcript of the reference WAV")
+    s.add_argument("--speaker", choices=["male", "female"]); s.add_argument("--max-tokens", type=int, default=1250)
     s.add_argument("--max-seq-length", type=int, default=1024); s.set_defaults(func=synthesize)
-    e = sub.add_parser("evaluate", help="Generate held-out adapter and base-model comparison audio")
+    e = sub.add_parser("evaluate", help="Compare adapted and base zero-shot speech on held-out text")
     e.add_argument("manifest"); e.add_argument("adapter"); e.add_argument("output")
     e.add_argument("--model", default=MODEL_ID); e.add_argument("--max-seq-length", type=int, default=1024); e.set_defaults(func=evaluate)
     args = parser.parse_args()
     if getattr(args, "batch_size", 1) != 1:
         parser.error("This 16 GB preset requires batch size 1")
+    if args.command == "train" and min(args.rank, args.steps, args.gradient_accumulation, args.max_seq_length) < 1:
+        parser.error("rank, steps, gradient accumulation and sequence length must be positive")
     if args.command == "prepare" and not (0 <= args.validation_percent < 100):
         parser.error("--validation-percent must be in [0, 100)")
     if args.command == "prepare" and not (0 <= args.overlap < 0.9):

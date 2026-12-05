@@ -1,0 +1,10 @@
+README.md
+pyproject.toml
+voiceu/__init__.py
+voiceu/cli.py
+voiceu.egg-info/PKG-INFO
+voiceu.egg-info/SOURCES.txt
+voiceu.egg-info/dependency_links.txt
+voiceu.egg-info/entry_points.txt
+voiceu.egg-info/requires.txt
+voiceu.egg-info/top_level.txt

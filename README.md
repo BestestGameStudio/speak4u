@@ -10,7 +10,7 @@ References: [mlx-tune TTS support](https://github.com/ARahim3/mlx-tune#tts-fine-
 
 ## Install
 
-Use a native Apple silicon Python environment on macOS. Install `ffmpeg` for audio formats supported by mlx-whisper, then install this project:
+Use a native Apple silicon Python environment on macOS. Install `ffmpeg` for M4A recordings and MLX Whisper, then install this project:
 
 ```sh
 brew install ffmpeg
@@ -46,18 +46,22 @@ Defaults: Spark-TTS 0.5B bf16, LoRA rank 16, batch size 1, learning rate `2e-4`,
 voiceu train ./data/manifest.jsonl ./runs/voice-01 --steps 500 --resume ./runs/voice-01/checkpoints/adapter-interrupted
 ```
 
-Resume restores adapter weights but starts a fresh optimizer state and step schedule. mlx-tune's published Spark example shows adapter saving, not optimizer-state checkpoint restoration. The `--steps` value is the number of steps for this invocation.
+Resume restores the saved adapter configuration and weights and starts a fresh optimizer and step count. The `--steps` value is the number of optimizer steps for this invocation. Training reads each WAV as needed and sends it directly to the mlx-tune collator. This avoids the dataset serialization error with `datasets` 3.6.0 and `dill` 0.3.8 on Python 3.14.
 
 ## Synthesize and compare
 
 ```sh
 voiceu speak "Your text to read aloud." ./speech.wav --adapter ./runs/voice-01/final_adapter
-voiceu speak "Your text to read aloud." ./base.wav
+voiceu speak "Your text to read aloud." ./zero-shot.wav --reference ./voice-reference.wav
 voiceu evaluate ./data/manifest.jsonl ./runs/voice-01/final_adapter ./runs/voice-01/evaluation
 ```
 
-`evaluate` generates adapted and base-model outputs for held-out transcripts, then writes a `comparisons.csv` index. The documented mlx-tune Spark inference interface accepts text and a speaker label, but does not expose prompt-audio conditioning. Therefore this CLI cannot yet produce a true reference-audio zero-shot cloning baseline; `--reference` is reserved and fails clearly instead of implying reference conditioning occurred. Compare the generated WAV files by listening; this first version does not claim an automatic perceptual score.
+`speak` splits long passages at sentence boundaries and breaks sentences longer than 20 words into shorter segments. It joins the segments into one WAV with brief pauses. The `--max-tokens` limit applies to each segment.
+
+`evaluate` uses the first training clip and its transcript as a voice prompt for both the adapted model and the zero-shot base model. It generates speech for each held-out transcript and indexes the original recording and both generated WAVs in `comparisons.csv` for listening comparisons. If the manifest has no validation clips, assign a separate source recording to validation before training.
 
 ## Privacy and local operation
 
 The CLI processes recordings and model inference locally. The only network access required is obtaining dependencies and pretrained weights if they are not already cached. No audio is uploaded by this project. Transcripts and audio paths are stored in the local manifest.
+
+For offline use, set `HF_HUB_OFFLINE=1` after downloading the models. You can pass a downloaded snapshot directory with `--model` for Spark or `--whisper-model` for Whisper.
