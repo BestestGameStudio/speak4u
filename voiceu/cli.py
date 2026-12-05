@@ -87,17 +87,17 @@ def _read_manifest(path: Path) -> list[dict]:
 def train(args: argparse.Namespace) -> None:
     if sys.platform != "darwin" or not os.uname().machine == "arm64":
         raise SystemExit("Spark-TTS MLX training requires Apple silicon running macOS")
+    try:
+        from datasets import Audio, Dataset
+        from mlx_tune import FastTTSModel, TTSSFTTrainer, TTSSFTConfig, TTSDataCollator
+    except ImportError as exc:
+        raise SystemExit("Install dependencies with: pip install -e .") from exc
     manifest = Path(args.manifest).expanduser()
     rows = _read_manifest(manifest)
     training = [dict(audio=r["audio"], text=r["text"]) for r in rows if r.get("split") == "train"]
     if not training:
         raise SystemExit("Manifest has no training rows")
     training = Dataset.from_list(training).cast_column("audio", Audio(sampling_rate=SAMPLE_RATE))
-    try:
-        from mlx_tune import FastTTSModel, TTSSFTTrainer, TTSSFTConfig, TTSDataCollator
-        from datasets import Audio, Dataset
-    except ImportError as exc:
-        raise SystemExit("Install dependencies with: uv sync (or pip install -e '.[audio]')") from exc
     output = Path(args.output).expanduser()
     output.mkdir(parents=True, exist_ok=True)
     model, tokenizer = FastTTSModel.from_pretrained(args.model, max_seq_length=args.max_seq_length)
