@@ -93,7 +93,7 @@ New adapters save speaker tokens from a training clip. When you run `speak --ada
 voiceu bind-voice ./runs/voice-01/final_adapter ./voice-reference.wav
 ```
 
-You can also pass `--reference` to use a specific recording for a single synthesis run. To try matching its delivery, enter the clip’s exact words in **Reference transcript** or pass them with `--reference-text`. An inaccurate transcript can cut speech short.
+You can also pass `--reference` to use a specific recording for a single synthesis run. In Studio, selecting a prepared WAV fills **Reference transcript** from its manifest. Correct it to match the clip, or clear it to use the WAV alone. In the CLI, pass the exact words with `--reference-text` to try matching the clip’s delivery. An inaccurate transcript can cut speech short.
 
 `evaluate` uses the first training clip and its transcript as a voice prompt for both the adapted model and the zero-shot base model. It generates speech for each held-out transcript and indexes the original recording and both generated WAVs in `comparisons.csv` for listening comparisons. If the manifest has no validation clips, assign a separate source recording to validation before training.
 

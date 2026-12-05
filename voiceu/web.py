@@ -56,6 +56,28 @@ class Workspace:
             if path.is_file() and path.resolve().is_relative_to(root)
         )
 
+    def prepared_transcripts(self):
+        transcripts = {}
+        for name in self.files(self.data, "**/manifest.jsonl"):
+            manifest = inside(self.data, name)
+            try:
+                lines = manifest.read_text(encoding="utf-8").splitlines()
+            except (OSError, UnicodeError):
+                continue
+            for line in lines:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(row, dict):
+                    continue
+                audio, text = row.get("audio"), row.get("text")
+                if isinstance(audio, str) and isinstance(text, str) and 0 < len(text.strip()) <= 2000:
+                    path = (self.root / audio).resolve()
+                    if path.is_relative_to(self.data):
+                        transcripts[path] = text.strip()
+        return transcripts
+
     def inventory(self):
         adapters = []
         for name in self.files(self.runs, "**/adapters.safetensors"):
@@ -66,6 +88,7 @@ class Workspace:
                     "hasVoice": (self.runs / directory / "speaker_tokens.json").is_file(),
                     "checkpoint": "checkpoints" in directory.parts,
                 })
+        transcripts = self.prepared_transcripts()
         return {
             "adapters": adapters,
             "folders": {
@@ -76,7 +99,10 @@ class Workspace:
                 if folder.is_dir() and folder.resolve().is_relative_to(self.recordings)
             },
             "references": [
-                {"path": f"{label}/{file}", "label": f"{file} ({label})"}
+                {
+                    "path": f"{label}/{file}", "label": f"{file} ({label})",
+                    "transcript": transcripts.get(inside(root, file), "") if label == "prepared" else "",
+                }
                 for label, root in (("recordings", self.recordings), ("prepared", self.data))
                 for file in self.files(root, "**/*.wav")
             ],

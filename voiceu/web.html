@@ -75,7 +75,7 @@
             <div class="stack">
               <label>Reference WAV<select id="reference"></select></label>
               <label id="reference-transcript" hidden>Reference transcript (optional)
-                <span class="hint">Enter exactly what the clip says to try matching its delivery.</span>
+                <span class="hint">Prepared clips fill this in. Correct it to match the WAV, or clear it to use audio alone.</span>
                 <textarea id="reference-text" class="short-input" rows="2" maxlength="2000"></textarea>
               </label>
               <div><button class="job-action" id="bind" type="button">Save as this adapter’s voice</button></div>
@@ -382,7 +382,8 @@
   for (const button of document.querySelectorAll('[data-action]')) button.onclick = () => start(button.dataset.action);
   el('folder').onchange = voiceHint;
   el('reference').onchange = () => {
-    el('reference-text').value = '';
+    const reference = inventory.references.find(item => item.path === el('reference').value);
+    el('reference-text').value = reference?.transcript || '';
     voiceHint();
   };
   el('adapter').onchange = () => {
