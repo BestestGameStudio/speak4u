@@ -1,0 +1,330 @@
+"""Serve the voiceu workspace on loopback and run one CLI job at a time."""
+
+import argparse
+from collections import deque
+from datetime import datetime
+from functools import partial
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+from threading import Lock, Thread
+from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
+
+
+def inside(root, name):
+    path = (root / name).resolve()
+    if not path.is_relative_to(root):
+        raise ValueError("The selected path is outside its workspace folder.")
+    return path
+
+
+class Workspace:
+    def __init__(self, root):
+        self.root = root
+        self.recordings = inside(root, "VoiceRecordings")
+        self.data = inside(root, "data")
+        self.runs = inside(root, "runs")
+        self.output = inside(root, "output")
+        self.lock = Lock()
+        self.process = None
+        self.job = None
+
+    @staticmethod
+    def files(root, pattern):
+        return sorted(
+            str(path.relative_to(root)) for path in root.glob(pattern)
+            if path.is_file() and path.resolve().is_relative_to(root)
+        )
+
+    def inventory(self):
+        adapters = []
+        for name in self.files(self.runs, "**/adapters.safetensors"):
+            directory = Path(name).parent
+            if (inside(self.runs, directory) / "adapter_config.json").is_file():
+                adapters.append({
+                    "path": str(directory),
+                    "hasVoice": (self.runs / directory / "speaker_tokens.json").is_file(),
+                    "checkpoint": "checkpoints" in directory.parts,
+                })
+        return {
+            "adapters": adapters,
+            "folders": {
+                str(folder.relative_to(self.recordings)): (
+                    self.data / folder.name / "manifest.jsonl"
+                ).is_file()
+                for folder in sorted(self.recordings.glob("*"))
+                if folder.is_dir() and folder.resolve().is_relative_to(self.recordings)
+            },
+            "references": [
+                {"path": f"{label}/{file}", "label": f"{file} ({label})"}
+                for label, root in (("recordings", self.recordings), ("prepared", self.data))
+                for file in self.files(root, "**/*.wav")
+            ],
+            "outputs": sorted(self.files(self.output, "**/*.wav"), reverse=True)[:100],
+        }
+
+    def command(self, request):
+        inventory = self.inventory()
+        action = request.get("action")
+        adapter = request.get("adapter") or ""
+        reference = request.get("reference") or ""
+        selected = next((item for item in inventory["adapters"] if item["path"] == adapter), None)
+        if adapter and selected is None:
+            raise ValueError("Choose an existing adapter.")
+        if reference and not any(item["path"] == reference for item in inventory["references"]):
+            raise ValueError("Choose a reference WAV from the recordings or prepared clips.")
+        ref_path = None
+        if reference:
+            kind, name = reference.split("/", 1)
+            ref_path = inside(self.recordings if kind == "recordings" else self.data, name)
+        adapter_args = ["--adapter", str(inside(self.runs, adapter))] if adapter else []
+        ref_args = ["--reference", str(ref_path)] if ref_path else []
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid4().hex[:6]
+        output = None
+        if action == "speak":
+            text = request.get("text")
+            if not isinstance(text, str) or not text.strip() or len(text) > 12000:
+                raise ValueError("Enter between 1 and 12,000 characters of text.")
+            if selected and not selected["hasVoice"] and not reference:
+                raise ValueError("This adapter needs a reference WAV. Choose one or save it with Bind voice.")
+            output = stamp + ".wav"
+            self.output.mkdir(exist_ok=True)
+            args = ["speak", *adapter_args, *ref_args, "--", text, str(inside(self.output, output))]
+        elif action == "bind-voice":
+            if not (selected and reference):
+                raise ValueError("Choose an adapter and a reference WAV.")
+            args = ["bind-voice", str(inside(self.runs, adapter)), str(ref_path)]
+        elif action in ("prepare", "train", "resume", "evaluate"):
+            folder = request.get("folder")
+            if not isinstance(folder, str) or folder not in inventory["folders"]:
+                raise ValueError("Choose a recordings folder.")
+            data = inside(self.data, folder)
+            manifest = inside(data, "manifest.jsonl")
+            if action == "prepare":
+                args = ["prepare", "--", str(inside(self.recordings, folder)), str(data)]
+            else:
+                if not manifest.is_file():
+                    raise ValueError("Prepare the recordings before training or evaluation.")
+                if action == "evaluate":
+                    if not selected:
+                        raise ValueError("Choose an adapter to evaluate.")
+                    destination = inside(self.output, stamp + "-evaluation")
+                    args = ["evaluate", str(manifest), str(inside(self.runs, adapter)), str(destination)]
+                else:
+                    name = request.get("run", "")
+                    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", name):
+                        raise ValueError("Use letters, numbers, underscores or hyphens for the run name.")
+                    run = inside(self.runs, name)
+                    steps = request.get("steps")
+                    if type(steps) is not int or steps < 1:
+                        raise ValueError("Enter a positive number of steps.")
+                    args = ["train", str(manifest), str(run), "--steps", str(steps)]
+                    if action == "resume":
+                        if not selected:
+                            raise ValueError("Choose a checkpoint or saved adapter to resume from.")
+                        args.extend(["--resume", str(inside(self.runs, adapter))])
+                    if run.exists():
+                        raise ValueError("Choose a new run name. Existing adapters stay available in the picker.")
+        else:
+            raise ValueError("Unknown action.")
+        return args, output
+
+    def start(self, request):
+        with self.lock:
+            if self.process is not None:
+                raise ValueError("Wait for the current job to finish or stop it first.")
+            args, output = self.command(request)
+            env = {**os.environ, "HF_HUB_DISABLE_TELEMETRY": "1"}
+            if request.get("offline", True):
+                env["HF_HUB_OFFLINE"] = "1"
+            process = subprocess.Popen(
+                [sys.executable, "-u", "-m", "voiceu.cli", *args], cwd=self.root,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                errors="replace", env=env, start_new_session=True,
+            )
+            self.process = process
+            self.job = {
+                "id": uuid4().hex, "action": request["action"], "status": "running",
+                "progress": None, "log": deque(maxlen=100), "output": output,
+            }
+            Thread(target=self.read_job, args=(process,), daemon=True).start()
+
+    def read_job(self, process):
+        with process.stdout:
+            for line in process.stdout:
+                line = line.strip()
+                if not line:
+                    continue
+                with self.lock:
+                    self.job["log"].append(line[-1200:])
+                    if self.job["action"] == "evaluate" and not line.startswith("Evaluating clip "):
+                        continue
+                    match = re.search(
+                        r"^(?:Training:.*?\|\s*|Generating segment |Preparing recording |Evaluating clip )(\d+)/(\d+)",
+                        line,
+                    )
+                    if match:
+                        self.job["progress"] = [int(value) for value in match.groups()]
+        code = process.wait()
+        with self.lock:
+            stopping = self.job["status"] == "stopping"
+            self.job["status"] = "stopped" if stopping else "done" if code == 0 else "failed"
+            self.process = None
+
+    def status(self):
+        with self.lock:
+            if self.job is None:
+                return None
+            return {**self.job, "log": list(self.job["log"])}
+
+    def stop(self):
+        with self.lock:
+            if self.process is not None and self.job["status"] != "stopping":
+                try:
+                    os.killpg(self.process.pid, signal.SIGINT)
+                except ProcessLookupError:
+                    return
+                self.job["status"] = "stopping"
+
+
+class Handler(BaseHTTPRequestHandler):
+    def __init__(self, workspace, *args, **kwargs):
+        self.workspace = workspace
+        super().__init__(*args, **kwargs)
+
+    @property
+    def host(self):
+        return f"127.0.0.1:{self.server.server_port}"
+
+    def respond(self, code, content, content_type):
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(content)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(content)
+
+    def json(self, value, code=200):
+        self.respond(code, json.dumps(value).encode(), "application/json")
+
+    def send_audio(self, path):
+        with path.open("rb") as file:
+            size = os.fstat(file.fileno()).st_size
+            start, end = 0, size - 1
+            requested = self.headers.get("Range")
+            if requested:
+                match = re.fullmatch(r"bytes=(\d{0,20})-(\d{0,20})", requested)
+                if match:
+                    first, last = match.groups()
+                    if first:
+                        start = int(first)
+                        end = min(end, int(last)) if last else end
+                    elif last:
+                        start = max(0, size - int(last))
+                if not match or start > end:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+            remaining = end - start + 1
+            self.send_response(206 if requested else 200)
+            self.send_header("Content-Type", "audio/wav")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(remaining))
+            if requested:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.end_headers()
+            file.seek(start)
+            while remaining:
+                block = file.read(min(65536, remaining))
+                if not block:
+                    break
+                self.wfile.write(block)
+                remaining -= len(block)
+
+    def do_GET(self):
+        if self.headers.get("Host") != self.host:
+            self.send_error(403)
+            return
+        target = urlsplit(self.path)
+        if target.path == "/":
+            self.respond(200, Path(__file__).with_name("web.html").read_bytes(), "text/html; charset=utf-8")
+        elif target.path == "/api/inventory":
+            self.json(self.workspace.inventory())
+        elif target.path == "/api/job":
+            self.json(self.workspace.status())
+        elif target.path == "/audio":
+            try:
+                path = inside(self.workspace.output, parse_qs(target.query).get("file", [""])[0])
+                if path.suffix.lower() != ".wav" or not path.is_file():
+                    raise ValueError
+            except (ValueError, OSError):
+                self.send_error(404)
+                return
+            try:
+                self.send_audio(path)
+            except (BrokenPipeError, ConnectionResetError):
+                return
+        else:
+            self.send_error(404)
+
+    def do_POST(self):
+        if (self.headers.get("Host") != self.host
+                or self.headers.get("Origin") != f"http://{self.host}"
+                or self.headers.get_content_type() != "application/json"):
+            self.send_error(403)
+            return
+        if self.path == "/api/stop":
+            self.workspace.stop()
+            self.json(self.workspace.status())
+            return
+        if self.path != "/api/jobs":
+            self.send_error(404)
+            return
+        try:
+            size = int(self.headers.get("Content-Length", 0))
+            if not 0 < size <= 100_000:
+                raise ValueError("Request is empty or too large.")
+            request = json.loads(self.rfile.read(size))
+            if not isinstance(request, dict):
+                raise ValueError("Expected a job request.")
+            self.workspace.start(request)
+        except (ValueError, OSError) as exc:
+            self.json({"error": str(exc)}, 400)
+            return
+        self.json(self.workspace.status(), 202)
+
+    def log_message(self, format, *args):
+        if args[0].startswith(("GET /api/job ", "GET /api/inventory ")):
+            return
+        super().log_message(format, *args)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Start the local voiceu web UI.")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--workspace", type=Path, default=Path.cwd())
+    args = parser.parse_args()
+    workspace = Workspace(args.workspace.expanduser().resolve())
+    with ThreadingHTTPServer(("127.0.0.1", args.port), partial(Handler, workspace)) as server:
+        print(f"voiceu is available at http://127.0.0.1:{server.server_port}", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            workspace.stop()
+            with workspace.lock:
+                process = workspace.process
+            if process is not None:
+                process.wait()
+
+
+if __name__ == "__main__":
+    main()

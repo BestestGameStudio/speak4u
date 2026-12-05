@@ -7,8 +7,8 @@ MANIFEST ?= $(DATA)/manifest.jsonl
 RUN ?= runs/$(shell printf '%s' $(call quote,$(VOICE)) | tr '[:upper:]' '[:lower:]')
 ADAPTER ?= $(RUN)/final_adapter
 CHECKPOINT ?= $(RUN)/checkpoints/adapter-interrupted
-OUT ?= $(RUN)/speech.wav
-EVAL_OUT ?= $(RUN)/evaluation
+OUT ?= output/$(VOICE).wav
+EVAL_OUT ?= output/$(notdir $(RUN))-evaluation
 VENV ?= .venv
 PYTHON ?= python3
 CLI ?= $(VENV)/bin/voiceu
@@ -18,11 +18,12 @@ quote = '$(subst ','"'"',$(1))'
 option = $(if $(strip $(2)),$(1) $(call quote,$(2)))
 voiceu = $(call quote,$(CLI))
 
-.PHONY: help setup prepare train resume speak evaluate bind-voice args
+.PHONY: help setup ui prepare train resume speak evaluate bind-voice args
 
 help:
 	@printf '%s\n' \
 	  'make setup                                    Install into .venv' \
+	  'make ui                                       Start Voiceu Studio on this Mac' \
 	  'make prepare                                  Segment and transcribe recordings' \
 	  'make train STEPS=200                          Train an adapter' \
 	  'make resume STEPS=50                          Continue from CHECKPOINT' \
@@ -39,6 +40,10 @@ help:
 setup:
 	$(call quote,$(PYTHON)) -m venv $(call quote,$(VENV))
 	$(call quote,$(VENV)/bin/python) -m pip install -e .
+
+PORT ?= 8765
+ui:
+	$(call quote,$(VENV)/bin/python) -m voiceu.web --port $(call quote,$(PORT))
 
 ifeq ($(OFFLINE),1)
 export HF_HUB_OFFLINE := 1
@@ -67,6 +72,7 @@ speak:
 	@text=$(call quote,$(value TEXT)); \
 	if [ -n $(call quote,$(TEXT_FILE)) ]; then text=$$(cat $(call quote,$(TEXT_FILE))) || exit; fi; \
 	if [ -z "$$text" ]; then printf '%s\n' 'Set TEXT="What to say" or TEXT_FILE=script.txt.' >&2; exit 2; fi; \
+	mkdir -p -- "$$(dirname -- $(call quote,$(OUT)))" || exit; \
 	$(voiceu) speak "$$text" $(call quote,$(OUT)) \
 	  $(call option,--adapter,$(ADAPTER)) $(call option,--reference,$(REFERENCE)) \
 	  $(call option,--reference-text,$(value REFERENCE_TEXT)) $(call option,--speaker,$(SPEAKER)) \

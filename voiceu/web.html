@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voiceu Studio</title>
+<style>
+  :root { color-scheme: dark; --base: #111715; --panel: #19221e; --line: #33443a; --text: #eff7ef; --muted: #adbeae; --accent: #d8f8a5; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--base); color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
+  main { max-width: 1080px; margin: auto; padding: 36px 24px 60px; }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 20px; margin-bottom: 22px; }
+  h1, h2, p { margin: 0; }
+  h1 { font-size: clamp(30px, 5vw, 48px); line-height: 1.1; letter-spacing: -.045em; }
+  h2, summary { font-size: 18px; font-weight: 650; }
+  .hint { color: var(--muted); font-size: 13px; }
+  .tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line); margin-bottom: 18px; }
+  .tabs button { border: 0; border-radius: 8px 8px 0 0; border-bottom: 2px solid transparent; color: var(--muted); padding: 10px 18px; }
+  .tabs button[aria-selected=true] { border-color: var(--accent); color: var(--text); background: var(--panel); font-weight: 700; }
+  .layout { display: grid; gap: 16px; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); align-items: start; }
+  .stack, form { display: grid; gap: 14px; }
+  section, details { padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); min-width: 0; }
+  .row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+  .between { justify-content: space-between; }
+  .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+  label { display: grid; gap: 5px; font-size: 13px; font-weight: 600; }
+  label.toggle { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+  input, select, textarea, button { font: inherit; color: inherit; }
+  select, textarea, input:not([type=checkbox]) { width: 100%; background: var(--base); border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; }
+  textarea { resize: vertical; min-height: 174px; font-size: 16px; }
+  button { cursor: pointer; background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #182015; font-weight: 700; }
+  button:disabled { opacity: .44; cursor: default; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  summary { cursor: pointer; }
+  details[open] summary { margin-bottom: 15px; }
+  details.options { padding: 10px 0 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
+  details.options summary { font-size: 13px; color: var(--muted); }
+  progress { width: 100%; height: 7px; accent-color: var(--accent); }
+  pre { margin: 0; max-height: 230px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px; border-radius: 8px; background: var(--base); color: var(--muted); font-size: 12px; }
+  audio { width: 100%; }
+  ul { margin: 0; padding: 0; list-style: none; max-height: 300px; overflow: auto; }
+  li { display: flex; justify-content: space-between; align-items: center; gap: 8px; border-top: 1px solid var(--line); padding: 8px 0; }
+  li button { text-align: left; overflow-wrap: anywhere; }
+  a { color: var(--accent); }
+  .error { color: #ffc3b4; overflow-wrap: anywhere; }
+  [hidden] { display: none !important; }
+  @media (max-width: 720px) { .layout { grid-template-columns: 1fr; } main { padding: 24px 14px 42px; } }
+  @media (max-width: 390px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Voiceu Studio</h1>
+    <label class="toggle"><input type="checkbox" id="offline" checked> Offline</label>
+  </header>
+  <div class="tabs" role="tablist" aria-label="Studio tools">
+    <button id="generate-tab" type="button" role="tab" aria-selected="true" aria-controls="generate-panel">Generate</button>
+    <button id="train-tab" type="button" role="tab" aria-selected="false" aria-controls="train-panel" tabindex="-1">Train</button>
+  </div>
+  <div class="layout">
+    <div>
+      <div id="generate-panel" role="tabpanel" aria-labelledby="generate-tab" class="stack">
+      <section class="stack" aria-label="Generate speech">
+        <form id="voice-form">
+          <label>Voice<select id="adapter" aria-describedby="voice-hint"></select></label>
+          <p id="voice-hint" class="hint" hidden></p>
+          <label>Text<textarea id="text" required maxlength="12000" placeholder="Type or paste what you want the voice to say."></textarea></label>
+          <div class="row">
+            <button class="primary job-action" type="submit">Generate speech</button>
+          </div>
+          <details id="reference-options" class="options">
+            <summary>Reference audio</summary>
+            <div class="stack">
+              <label>Reference WAV<select id="reference"></select></label>
+              <div><button class="job-action" id="bind" type="button">Save as this adapter’s voice</button></div>
+            </div>
+          </details>
+        </form>
+        <div id="playback" class="stack" hidden>
+          <audio id="player" controls preload="metadata"></audio>
+          <a id="download" download>Download WAV</a>
+        </div>
+      </section>
+      <details>
+        <summary>Saved audio</summary>
+        <div class="stack">
+          <p id="empty" class="hint">Generated WAVs appear here.</p>
+          <ul id="outputs"></ul>
+          <div><button id="refresh" type="button">Refresh audio list</button></div>
+        </div>
+      </details>
+      </div>
+      <section id="train-panel" role="tabpanel" aria-labelledby="train-tab" hidden>
+        <form id="train-form">
+          <label>Recordings folder<select id="folder"></select></label>
+          <p id="folder-hint" class="hint"></p>
+          <div><button class="job-action" data-action="prepare" type="button">Prepare clips</button></div>
+          <div class="grid">
+            <label>New run name<input id="run" placeholder="e.g. mitra-v3" maxlength="80"></label>
+            <label>Optimizer steps<input id="steps" type="number" min="1" value="200"></label>
+          </div>
+          <div><button class="primary job-action" data-action="train" type="button">Train new adapter</button></div>
+          <details class="options">
+            <summary>Resume or evaluate an adapter</summary>
+            <div class="stack">
+              <label>Adapter or checkpoint<select id="training-adapter"></select></label>
+              <div class="row">
+                <button class="job-action" data-action="resume" type="button">Resume training</button>
+                <button class="job-action" data-action="evaluate" type="button">Evaluate</button>
+              </div>
+              <p class="hint">Resume uses the new run name above. Evaluation needs held-out clips.</p>
+            </div>
+          </details>
+        </form>
+      </section>
+    </div>
+    <div class="stack">
+      <section class="stack" aria-labelledby="job-heading">
+        <div class="row between"><h2 id="job-heading">Progress</h2><button id="stop" disabled>Stop</button></div>
+        <p id="status" role="status" class="hint">Ready</p>
+        <progress id="progress" hidden></progress>
+        <p id="error" role="alert" class="error" hidden></p>
+        <details id="job-details" class="options" hidden>
+          <summary>Job log</summary>
+          <pre id="log" aria-label="Job log"></pre>
+        </details>
+      </section>
+    </div>
+  </div>
+</main>
+<script>
+  const el = id => document.getElementById(id);
+  const audioUrl = file => '/audio?' + new URLSearchParams({file});
+  const labels = {speak: 'Generation', prepare: 'Preparation', train: 'Training', resume: 'Resumed training', evaluate: 'Evaluation', 'bind-voice': 'Voice binding'};
+  let inventory = {adapters: [], folders: {}, references: [], outputs: []};
+  let lastJob = '';
+  let submitting = false;
+  let active = false;
+
+  const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+  function showTab(tab) {
+    for (const button of tabs) {
+      const selected = button === tab;
+      button.setAttribute('aria-selected', selected);
+      button.tabIndex = selected ? 0 : -1;
+      el(button.getAttribute('aria-controls')).hidden = !selected;
+    }
+  }
+  for (const [index, tab] of tabs.entries()) {
+    tab.onclick = () => showTab(tab);
+    tab.onkeydown = event => {
+      const positions = {ArrowLeft: (index - 1 + tabs.length) % tabs.length,
+                         ArrowRight: (index + 1) % tabs.length, Home: 0, End: tabs.length - 1};
+      const target = tabs[positions[event.key]];
+      if (!target) return;
+      event.preventDefault();
+      showTab(target);
+      target.focus();
+    };
+  }
+
+  async function request(path, options) {
+    const response = await fetch(path, options);
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Request failed.');
+    return result;
+  }
+
+  function error(message) {
+    el('error').textContent = message;
+    el('error').hidden = !message;
+  }
+
+  function select(id, entries, initial) {
+    const input = el(id);
+    const value = input.options.length ? input.value : initial;
+    input.replaceChildren(...entries.map(([key, name]) => new Option(name, key)));
+    if (entries.some(([key]) => key === value)) input.value = value;
+  }
+
+  function voiceHint() {
+    const item = inventory.adapters.find(adapter => adapter.path === el('adapter').value);
+    const needsReference = item && !item.hasVoice;
+    el('voice-hint').hidden = !needsReference;
+    el('voice-hint').textContent = needsReference ? 'Choose a reference WAV for this older adapter.' : '';
+    el('folder-hint').textContent = inventory.folders[el('folder').value]
+      ? 'Clips are ready. Review the transcripts before training.' : 'Prepare clips before training.';
+    el('bind').hidden = !item;
+    el('bind').disabled = active || submitting || !item || !el('reference').value;
+  }
+
+  function showReferenceIfNeeded() {
+    const item = inventory.adapters.find(adapter => adapter.path === el('adapter').value);
+    el('reference-options').open = Boolean(item && !item.hasVoice);
+  }
+
+  function play(file) {
+    const url = audioUrl(file);
+    el('player').src = url;
+    el('download').href = url;
+    el('download').download = file.split('/').pop();
+    el('playback').hidden = false;
+  }
+
+  async function refresh() {
+    inventory = await request('/api/inventory');
+    const models = inventory.adapters.map(item => [item.path, item.path]);
+    const voices = inventory.adapters.filter(item => !item.checkpoint && !(
+      item.path.endsWith('/adapters') &&
+      models.some(([path]) => path === item.path.replace(/\/adapters$/, '/final_adapter'))
+    )).map(item => [item.path, item.path.replace(/\/(?:final_adapter|adapters)$/, '')]);
+    const preferred = voices.find(([path]) => path === 'mitra/final_adapter') || voices[0];
+    const firstLoad = !el('adapter').options.length;
+    select('adapter', [...voices, ['', 'Spark-TTS base model']], preferred?.[0] || '');
+    select('training-adapter', [['', 'Choose an adapter'], ...models], '');
+    select('folder', Object.keys(inventory.folders).map(folder => [folder, folder]), 'Mitra');
+    select('reference', [['', 'Use default voice'], ...inventory.references.map(item => [item.path, item.label])], '');
+    voiceHint();
+    if (firstLoad) showReferenceIfNeeded();
+    el('empty').hidden = inventory.outputs.length > 0;
+    el('outputs').replaceChildren(...inventory.outputs.map(file => {
+      const row = document.createElement('li');
+      const playButton = document.createElement('button');
+      playButton.textContent = file;
+      playButton.onclick = () => { play(file); el('player').play().catch(() => {}); };
+      const download = document.createElement('a');
+      download.href = audioUrl(file);
+      download.download = file.split('/').pop();
+      download.textContent = 'Save';
+      row.append(playButton, download);
+      return row;
+    }));
+  }
+
+  function updateButtons() {
+    document.querySelectorAll('.job-action').forEach(button => button.disabled = active || submitting);
+    voiceHint();
+  }
+
+  async function poll() {
+    const job = await request('/api/job');
+    if (!job) return;
+    active = job.status === 'running' || job.status === 'stopping';
+    updateButtons();
+    el('stop').disabled = job.status !== 'running';
+    const descriptions = {running: 'in progress', stopping: 'stopping', done: 'complete', stopped: 'stopped', failed: 'failed'};
+    const counts = job.progress && active ? ' · ' + job.progress.join(' / ') : '';
+    el('status').textContent = labels[job.action] + ' ' + descriptions[job.status] + counts;
+    el('progress').hidden = !active;
+    if (job.progress) {
+      el('progress').max = job.progress[1];
+      el('progress').value = job.progress[0];
+    } else el('progress').removeAttribute('value');
+    const log = el('log');
+    el('job-details').hidden = !job.log.length;
+    const lines = job.log.join('\n');
+    if (log.textContent !== lines) {
+      const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 25;
+      log.textContent = lines;
+      if (atEnd) log.scrollTop = log.scrollHeight;
+    }
+    if (!active && job.id !== lastJob) {
+      lastJob = job.id;
+      if (job.status === 'done' && job.output) play(job.output);
+      if (job.status === 'failed') el('job-details').open = true;
+      await refresh();
+    }
+  }
+
+  async function start(action) {
+    error('');
+    submitting = true;
+    updateButtons();
+    try {
+      const audioAction = action === 'speak' || action === 'bind-voice';
+      const trainingAction = action === 'resume' || action === 'evaluate';
+      const adapter = audioAction ? el('adapter').value : trainingAction ? el('training-adapter').value : '';
+      await request('/api/jobs', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          action, offline: el('offline').checked, text: audioAction ? el('text').value : '',
+          adapter, reference: audioAction ? el('reference').value : '',
+          folder: el('folder').value, run: el('run').value.trim(), steps: el('steps').valueAsNumber,
+        }),
+      });
+      await poll();
+    } catch (err) { error(err.message); }
+    finally { submitting = false; updateButtons(); }
+  }
+
+  el('voice-form').onsubmit = event => { event.preventDefault(); start('speak'); };
+  el('train-form').onsubmit = event => event.preventDefault();
+  for (const button of document.querySelectorAll('[data-action]')) button.onclick = () => start(button.dataset.action);
+  for (const id of ['folder', 'reference']) el(id).onchange = voiceHint;
+  el('adapter').onchange = () => {
+    el('reference').value = '';
+    voiceHint();
+    showReferenceIfNeeded();
+  };
+  el('bind').onclick = () => start('bind-voice');
+  el('refresh').onclick = () => refresh().catch(err => error(err.message));
+  el('stop').onclick = async () => {
+    try {
+      await request('/api/stop', {method: 'POST', headers: {'Content-Type': 'application/json'}});
+      await poll();
+    } catch (err) { error(err.message); }
+  };
+  refresh().then(poll).catch(err => error(err.message));
+  async function watch() {
+    try { await poll(); } catch (err) { error(err.message); }
+    setTimeout(watch, 1000);
+  }
+  setTimeout(watch, 1000);
+</script>
+</body>
+</html>

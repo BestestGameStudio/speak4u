@@ -21,9 +21,13 @@ SPEAKER_TOKEN_FILE = "speaker_tokens.json"
 LORA_TARGETS = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
 
 
-def _stable_split(source: str, validation_percent: int) -> str:
-    value = int(hashlib.sha256(source.encode()).hexdigest()[:8], 16) % 100
-    return "validation" if value < validation_percent else "train"
+def _source_splits(sources: set[str], validation_percent: int) -> dict[str, str]:
+    ranked = sorted(sources, key=lambda source: hashlib.sha256(source.encode()).digest())
+    held_out = 0
+    if validation_percent > 0 and len(ranked) >= 2:
+        held_out = min(len(ranked) - 1, max(1, round(len(ranked) * validation_percent / 100)))
+    validation = set(ranked[:held_out])
+    return {source: "validation" if source in validation else "train" for source in ranked}
 
 
 def _transcribe(path: Path, model: str, language: str | None) -> str:
@@ -55,7 +59,8 @@ def prepare(args: argparse.Namespace) -> None:
     rows: list[dict] = []
     max_frames = args.clip_seconds * SAMPLE_RATE
     min_frames = args.min_seconds * SAMPLE_RATE
-    for source in sources:
+    for index, source in enumerate(sources, 1):
+        print(f"Preparing recording {index}/{len(sources)}: {source.name}", flush=True)
         if source.suffix.lower() == ".m4a":
             decoded = subprocess.run(
                 ["ffmpeg", "-v", "error", "-nostdin", "-i", str(source),
@@ -83,12 +88,19 @@ def prepare(args: argparse.Namespace) -> None:
             dest = wav_dir / f"{digest}.wav"
             sf.write(dest, chunk, SAMPLE_RATE, subtype="PCM_16")
             text = _transcribe(dest, args.whisper_model, args.language) if not args.no_transcribe else ""
-            rows.append({"audio": str(dest.resolve()), "text": text, "split": _stable_split(source_key, args.validation_percent), "source": source_key, "start_seconds": round(start / SAMPLE_RATE, 3)})
+            rows.append({"audio": str(dest.resolve()), "text": text, "source": source_key, "start_seconds": round(start / SAMPLE_RATE, 3)})
             print(f"{dest.name}: {text or '[transcript pending]'}")
+    if not rows:
+        raise SystemExit(f"No usable clips. Add a recording at least {args.min_seconds} seconds long.")
+    splits = _source_splits({row["source"] for row in rows}, args.validation_percent)
+    train_count = 0
     with manifest.open("w", encoding="utf-8") as f:
         for row in rows:
+            row["split"] = splits[row["source"]]
+            train_count += row["split"] == "train"
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
-    print(f"Prepared {len(rows)} clips at {out}; review transcripts in {manifest}")
+    print(f"Prepared {train_count} training and {len(rows) - train_count} validation clips at {out}")
+    print(f"Review transcripts in {manifest}")
 
 
 def _read_manifest(path: Path) -> list[dict]:
@@ -166,7 +178,7 @@ def train(args: argparse.Namespace) -> None:
     rows = _read_manifest(manifest)
     training = [dict(audio=r["audio"], text=r["text"]) for r in rows if r.get("split") == "train"]
     if not training:
-        raise SystemExit("Manifest has no training rows")
+        raise SystemExit(f"No training clips in {manifest}. Prepare the recordings again to rebuild the split.")
     output = Path(args.output).expanduser()
     output.mkdir(parents=True, exist_ok=True)
     model, tokenizer = _load_spark(args.model, args.max_seq_length)
@@ -280,7 +292,9 @@ def _generate_without_reference(spark, text, speaker, max_tokens, voice_tokens):
 def _write_speech(spark, text, output, *, reference=None, reference_text=None, speaker=None, max_tokens=1250, voice_tokens=None):
     chunks = []
     pause = np.zeros(int(spark.sample_rate * 0.15), dtype=np.float32)
-    for segment in _speech_segments(text):
+    segments = list(_speech_segments(text))
+    for index, segment in enumerate(segments, 1):
+        print(f"Generating segment {index}/{len(segments)}", flush=True)
         if chunks:
             chunks.append(pause)
         if reference:
@@ -337,7 +351,8 @@ def evaluate(args: argparse.Namespace) -> None:
         })
     for name, adapter in (("adapted", args.adapter), ("zero_shot", None)):
         model = _load_for_inference(args, adapter)
-        for row in comparisons:
+        for index, row in enumerate(comparisons, 1):
+            print(f"Evaluating clip {index}/{len(comparisons)}: {name}", flush=True)
             _write_speech(model, row["text"], out / row[name],
                           reference=reference["audio"], reference_text=reference["text"])
         del model

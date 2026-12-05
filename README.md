@@ -16,7 +16,18 @@ make evaluate RUN=runs/mitra-v2
 make args CMD=speak
 ```
 
-Set `RUN` to a new directory for a separate training run. The default output for `make speak` is `speech.wav` inside the selected run. Use `TEXT_FILE` for long passages or text with shell punctuation. `make evaluate` needs validation clips in the manifest.
+Set `RUN` to a new directory for a separate training run. The default output for `make speak` is `output/Mitra.wav` for the Mitra voice. Use `TEXT_FILE` for long passages or text with shell punctuation. `make evaluate` needs validation clips in the manifest.
+
+## Use the browser UI
+
+Run `make ui` and open [Voiceu Studio](http://127.0.0.1:8765). In **Generate**, choose a voice, enter text, and click **Generate speech**. Use **Train** to prepare recordings, train an adapter, resume a run, or evaluate a model against held-out clips. Progress stays visible in either tab.
+
+- `VoiceRecordings/<name>/` contains the source recordings.
+- `data/<name>/` contains the prepared clips and transcript manifest.
+- `runs/` contains trained adapters and checkpoints.
+- `output/` contains generated WAVs and evaluation results.
+
+The server listens only on this Mac and runs one job at a time. Leave **Offline** selected when the model files are cached. The **Stop** button interrupts a job and lets training save a checkpoint once LoRA is initialized. Use `make ui PORT=8766` if you need a different port.
 
 ## Compatibility
 
@@ -44,7 +55,7 @@ The first model use needs the model files to be present locally. mlx-whisper and
 voiceu prepare ~/VoiceRecordings ./data
 ```
 
-This creates mono 16 kHz PCM WAV clips of 8 seconds by default, ignores a short trailing fragment under 3 seconds, and transcribes each clip using local MLX Whisper. Clip length can be set between 3 and 10 seconds. Review and correct `data/manifest.jsonl` before training; Whisper output is a draft. Validation split is stable by source recording, so clips from one recording cannot leak across training and validation. Use `--no-transcribe` to prepare audio first and fill transcripts manually. Use `--language en` to set the Whisper language.
+This creates mono 16 kHz PCM WAV clips of 8 seconds by default, ignores a short trailing fragment under 3 seconds, and transcribes each clip using local MLX Whisper. Clip length can be set between 3 and 10 seconds. Review and correct `data/manifest.jsonl` before training. Clips from one source recording stay together. A folder with one usable recording uses it for training. With two or more usable recordings and a nonzero validation percentage, preparation keeps at least one source for each split. Use `--no-transcribe` to prepare audio first and fill transcripts manually. Use `--language en` to set the Whisper language.
 
 ```sh
 voiceu prepare ~/VoiceRecordings ./data --clip-seconds 8 --min-seconds 3 --language en

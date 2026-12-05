@@ -14,3 +14,6 @@ voiceu = "voiceu.cli:main"
 
 [tool.setuptools]
 packages = ["voiceu"]
+
+[tool.setuptools.package-data]
+voiceu = ["web.html"]
