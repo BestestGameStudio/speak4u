@@ -18,6 +18,7 @@ from . import AUDIO_EXTENSIONS
 
 MODEL_ID = "mlx-community/Spark-TTS-0.5B-bf16"
 SAMPLE_RATE = 16_000
+WHISPER_MODEL_ID = "mlx-community/whisper-small-mlx"
 SPEAKER_TOKEN_COUNT = 32
 SPEAKER_TOKEN_FILE = "speaker_tokens.json"
 LORA_TARGETS = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
@@ -87,6 +88,34 @@ def _transcribe(path: Path, model: str, language: str | None) -> str:
     if language:
         options["language"] = language
     return mlx_whisper.transcribe(str(path), **options)["text"].strip()
+
+
+def transcribe_reference(args: argparse.Namespace) -> None:
+    source = Path(args.input).expanduser().resolve()
+    output = Path(args.output).expanduser().resolve()
+    if source == output or output.suffix.lower() != ".wav":
+        raise SystemExit("Choose a separate WAV output path.")
+    draft = output.with_suffix(".wav.part")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        print("Preparing reference WAV", flush=True)
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(source),
+            "-t", "31", "-ac", "1", "-ar", str(SAMPLE_RATE), "-c:a", "pcm_s16le",
+            "-f", "wav", str(draft),
+        ], check=True)
+        duration = sf.info(draft).duration
+        if not 0 < duration <= 30:
+            raise SystemExit("Choose a reference clip up to 30 seconds long that contains speech.")
+        draft.replace(output)
+    finally:
+        draft.unlink(missing_ok=True)
+
+    model = _model_path(args.whisper_model, WHISPER_FILES)
+    print("Transcribing reference audio with Whisper", flush=True)
+    transcript = _transcribe(output, str(model), args.language)
+    output.with_suffix(".txt").write_text(transcript + "\n", encoding="utf-8")
+    print("Reference transcript saved" if transcript else "Whisper found no transcript. The WAV is still available.")
 
 
 def prepare(args: argparse.Namespace) -> None:
@@ -499,9 +528,14 @@ def main() -> None:
     p.add_argument("input"); p.add_argument("output")
     p.add_argument("--clip-seconds", type=int, default=8); p.add_argument("--min-seconds", type=int, default=3)
     p.add_argument("--overlap", type=float, default=0.0); p.add_argument("--validation-percent", type=int, default=15)
-    p.add_argument("--whisper-model", default="mlx-community/whisper-small-mlx")
+    p.add_argument("--whisper-model", default=WHISPER_MODEL_ID)
     p.add_argument("--language"); p.add_argument("--no-transcribe", action="store_true")
     p.set_defaults(func=prepare)
+    r = sub.add_parser("transcribe-reference", help="Convert a short reference recording and save its Whisper transcript")
+    r.add_argument("input"); r.add_argument("output")
+    r.add_argument("--whisper-model", default=WHISPER_MODEL_ID)
+    r.add_argument("--language")
+    r.set_defaults(func=transcribe_reference)
     t = sub.add_parser("train", help="Fine-tune Spark-TTS with MLX LoRA")
     t.add_argument("manifest"); t.add_argument("output")
     t.add_argument("--model", default=MODEL_ID); t.add_argument("--rank", type=int, default=16)

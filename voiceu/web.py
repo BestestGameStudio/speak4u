@@ -31,6 +31,8 @@ def inside(root, name):
 
 
 def recording_name(name, label):
+    if not isinstance(name, str):
+        raise ValueError(f"Enter a {label} name.")
     name = name.strip()
     if (not name or name.startswith(".") or len(name.encode()) > 220
             or re.search(r"[/\\:\x00-\x1f\x7f]", name)):
@@ -43,6 +45,11 @@ class Workspace:
         self.root = root
         self.recordings = inside(root, "VoiceRecordings")
         self.data = inside(root, "data")
+        self.references = inside(root, "references")
+        self.reference_uploads = inside(self.references, ".uploads")
+        self.reference_roots = {
+            "uploaded": self.references, "recordings": self.recordings, "prepared": self.data,
+        }
         self.runs = inside(root, "runs")
         self.output = inside(root, "output")
         self.lock = Lock()
@@ -78,6 +85,13 @@ class Workspace:
                         transcripts[path] = text.strip()
         return transcripts
 
+    def uploaded_transcript(self, file):
+        try:
+            path = inside(self.references, Path(file).with_suffix(".txt"))
+            return path.read_text(encoding="utf-8").strip()[:2000]
+        except (OSError, ValueError):
+            return ""
+
     def inventory(self):
         adapters = []
         for name in self.files(self.runs, "**/adapters.safetensors"):
@@ -101,23 +115,27 @@ class Workspace:
             "references": [
                 {
                     "path": f"{label}/{file}", "label": f"{file} ({label})",
-                    "transcript": transcripts.get(inside(root, file), "") if label == "prepared" else "",
+                    "transcript": self.uploaded_transcript(file) if label == "uploaded"
+                    else transcripts.get(inside(root, file), "") if label == "prepared" else "",
                 }
-                for label, root in (("recordings", self.recordings), ("prepared", self.data))
-                for file in self.files(root, "**/*.wav")
+                for label, root in self.reference_roots.items()
+                for file in self.files(root, "*.wav" if label == "uploaded" else "**/*.wav")
             ],
             "outputs": sorted(self.files(self.output, "**/*.wav"), reverse=True)[:100],
         }
 
     def upload_recording(self, folder, filename, reader, size):
         folder = recording_name(folder, "folder")
+        saved = self.save_upload(self.recordings / folder, filename, reader, size)
+        return {"folder": folder, "name": saved}
+
+    def save_upload(self, destination, filename, reader, size):
         name = Path(recording_name(filename, "file"))
         if name.suffix.lower() not in AUDIO_EXTENSIONS:
             raise ValueError("Choose a WAV, M4A, MP3, FLAC, AIFF, or OGG audio file.")
         if not 0 < size <= MAX_UPLOAD_BYTES:
             raise ValueError("Each recording must be nonempty and no larger than 512 MB.")
 
-        destination = self.recordings / folder
         with self.lock:
             if self.process is not None:
                 raise ValueError("Wait for the current job to finish before uploading recordings.")
@@ -143,7 +161,7 @@ class Workspace:
                         saved = name.name if number == 1 else f"{name.stem} ({number}){name.suffix}"
                         try:
                             os.link(temporary, destination / saved)
-                            return {"folder": folder, "name": saved}
+                            return saved
                         except FileExistsError:
                             continue
                     raise ValueError("Too many recordings share this name. Rename the file and try again.")
@@ -151,19 +169,26 @@ class Workspace:
                 temporary.unlink(missing_ok=True)
 
     def command(self, request):
-        inventory = self.inventory()
         action = request.get("action")
+        if action == "transcribe-reference":
+            name = recording_name(request.get("upload", ""), "file")
+            source = inside(self.reference_uploads, name)
+            if not source.is_file() or source.suffix.lower() not in AUDIO_EXTENSIONS:
+                raise ValueError("The uploaded recording is missing.")
+            output = f"{source.stem} ({uuid4().hex[:8]}).wav"
+            return ["transcribe-reference", str(source), str(inside(self.references, output))], f"uploaded/{output}"
+        inventory = self.inventory()
         adapter = request.get("adapter") or ""
         reference = request.get("reference") or ""
         selected = next((item for item in inventory["adapters"] if item["path"] == adapter), None)
         if adapter and selected is None:
             raise ValueError("Choose an existing adapter.")
         if reference and not any(item["path"] == reference for item in inventory["references"]):
-            raise ValueError("Choose a reference WAV from the recordings or prepared clips.")
+            raise ValueError("Choose a reference WAV from the list.")
         ref_path = None
         if reference:
             kind, name = reference.split("/", 1)
-            ref_path = inside(self.recordings if kind == "recordings" else self.data, name)
+            ref_path = inside(self.reference_roots[kind], name)
         adapter_args = ["--adapter", str(inside(self.runs, adapter))] if adapter else []
         ref_args = ["--reference", str(ref_path)] if ref_path else []
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid4().hex[:6]
@@ -380,16 +405,20 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(403)
             return
         target = urlsplit(self.path)
-        if target.path == "/api/recordings":
+        if target.path in {"/api/recordings", "/api/reference-upload"}:
             if self.headers.get_content_type() != "application/octet-stream":
                 self.json({"error": "Send one audio file per upload."}, 415)
                 return
             query = parse_qs(target.query)
             try:
                 size = int(self.headers.get("Content-Length", 0))
-                result = self.workspace.upload_recording(
-                    query.get("folder", [""])[0], query.get("name", [""])[0], self.rfile, size,
-                )
+                name = query.get("name", [""])[0]
+                if target.path == "/api/reference-upload":
+                    saved = self.workspace.save_upload(self.workspace.reference_uploads, name, self.rfile, size)
+                    self.workspace.start({"action": "transcribe-reference", "upload": saved})
+                    result = self.workspace.status()
+                else:
+                    result = self.workspace.upload_recording(query.get("folder", [""])[0], name, self.rfile, size)
             except (ValueError, OSError) as exc:
                 self.json({"error": str(exc)}, 400)
                 return
