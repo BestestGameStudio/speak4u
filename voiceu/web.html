@@ -24,7 +24,6 @@
   .between { justify-content: space-between; }
   .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
   label { display: grid; gap: 5px; font-size: 13px; font-weight: 600; }
-  label.toggle { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
   input, select, textarea, button { font: inherit; color: inherit; }
   select, textarea, input:not([type=checkbox]) { width: 100%; background: var(--base); border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; }
   textarea { resize: vertical; min-height: 174px; font-size: 16px; }
@@ -53,7 +52,6 @@
 <main>
   <header>
     <h1>Voiceu Studio</h1>
-    <label class="toggle"><input type="checkbox" id="offline" checked> Offline</label>
   </header>
   <div class="tabs" role="tablist" aria-label="Studio tools">
     <button id="generate-tab" type="button" role="tab" aria-selected="true" aria-controls="generate-panel">Generate</button>
@@ -280,7 +278,7 @@
       await request('/api/jobs', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
-          action, offline: el('offline').checked, text: audioAction ? el('text').value : '',
+          action, text: audioAction ? el('text').value : '',
           adapter, reference: audioAction ? el('reference').value : '',
           folder: el('folder').value, run: el('run').value.trim(), steps: el('steps').valueAsNumber,
         }),

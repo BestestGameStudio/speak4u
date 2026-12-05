@@ -27,7 +27,7 @@ Run `make ui` and open [Voiceu Studio](http://127.0.0.1:8765). In **Generate**, 
 - `runs/` contains trained adapters and checkpoints.
 - `output/` contains generated WAVs and evaluation results.
 
-The server listens only on this Mac and runs one job at a time. Leave **Offline** selected when the model files are cached. The **Stop** button interrupts a job and lets training save a checkpoint once LoRA is initialized. Use `make ui PORT=8766` if you need a different port.
+The server listens only on this Mac and runs one job at a time. Voiceu uses cached model weights when available and downloads missing files automatically. The **Stop** button interrupts a job and lets training save a checkpoint once LoRA is initialized. Use `make ui PORT=8766` if you need a different port.
 
 ## Compatibility
 
@@ -83,7 +83,7 @@ voiceu speak "Your text to read aloud." ./zero-shot.wav --reference ./voice-refe
 voiceu evaluate ./data/manifest.jsonl ./runs/voice-01/final_adapter ./runs/voice-01/evaluation
 ```
 
-`speak` splits long passages at sentence boundaries and breaks sentences longer than 20 words into shorter segments. It joins the segments into one WAV with brief pauses. The `--max-tokens` limit applies to each segment.
+`speak` groups short sentences and splits long sentences at clause boundaries when possible. It trims excess silence at joins and writes one WAV. The `--max-tokens` limit applies to each segment.
 
 New adapters save speaker tokens from a training clip. When you run `speak --adapter`, Spark uses those tokens to keep the same voice throughout the passage. You can attach a voice to an older adapter once, using a clean clip from that speaker:
 

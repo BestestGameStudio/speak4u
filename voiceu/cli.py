@@ -20,6 +20,52 @@ SPEAKER_TOKEN_COUNT = 32
 SPEAKER_TOKEN_FILE = "speaker_tokens.json"
 LORA_TARGETS = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
 
+SPARK_FILES = (
+    ("config.json",), ("tokenizer.json",), ("audio_tokenizer_config.yaml",),
+    ("model.safetensors", "model.safetensors.index.json"),
+    ("BiCodec/config.yaml",), ("BiCodec/model.safetensors",),
+    ("wav2vec2-large-xlsr-53/config.json",), ("wav2vec2-large-xlsr-53/model.safetensors",),
+    ("wav2vec2-large-xlsr-53/preprocessor_config.json",),
+)
+WHISPER_FILES = (("config.json",), ("weights.safetensors", "weights.npz"))
+
+
+def _model_path(name: str, required: tuple[tuple[str, ...], ...]) -> Path:
+    from huggingface_hub import snapshot_download
+    from huggingface_hub.errors import LocalEntryNotFoundError
+
+    path = Path(name).expanduser()
+    if path.is_dir():
+        return path.resolve()
+    if name.startswith((".", "/", "~")):
+        raise SystemExit(f"Model folder not found: {path}")
+    patterns = ["*.json", "*.yaml", "*.safetensors", "*.npz", "*.txt", "*.model"]
+
+    def complete(snapshot):
+        if not all(any((snapshot / file).is_file() for file in group) for group in required):
+            return False
+        index = snapshot / "model.safetensors.index.json"
+        if index.is_file() and not (snapshot / "model.safetensors").is_file():
+            files = json.loads(index.read_text(encoding="utf-8"))["weight_map"].values()
+            return all((snapshot / file).is_file() for file in files)
+        return True
+
+    try:
+        cached = Path(snapshot_download(name, allow_patterns=patterns, local_files_only=True))
+    except LocalEntryNotFoundError:
+        cached = None
+    if cached is not None and complete(cached):
+        return cached
+
+    print(f"Downloading missing model files for {name}…", flush=True)
+    try:
+        downloaded = Path(snapshot_download(name, allow_patterns=patterns))
+    except LocalEntryNotFoundError as exc:
+        raise SystemExit(f"Model files for {name} are unavailable. Connect to download them or pass a local model folder.") from exc
+    if not complete(downloaded):
+        raise SystemExit(f"The downloaded snapshot for {name} is missing files required by Voiceu.")
+    return downloaded
+
 
 def _source_splits(sources: set[str], validation_percent: int) -> dict[str, str]:
     ranked = sorted(sources, key=lambda source: hashlib.sha256(source.encode()).digest())
@@ -59,6 +105,7 @@ def prepare(args: argparse.Namespace) -> None:
     rows: list[dict] = []
     max_frames = args.clip_seconds * SAMPLE_RATE
     min_frames = args.min_seconds * SAMPLE_RATE
+    whisper_path = None
     for index, source in enumerate(sources, 1):
         print(f"Preparing recording {index}/{len(sources)}: {source.name}", flush=True)
         if source.suffix.lower() == ".m4a":
@@ -87,7 +134,11 @@ def prepare(args: argparse.Namespace) -> None:
             digest = hashlib.sha1(f"{source_key}:{index}".encode()).hexdigest()[:12]
             dest = wav_dir / f"{digest}.wav"
             sf.write(dest, chunk, SAMPLE_RATE, subtype="PCM_16")
-            text = _transcribe(dest, args.whisper_model, args.language) if not args.no_transcribe else ""
+            text = ""
+            if not args.no_transcribe:
+                if whisper_path is None:
+                    whisper_path = _model_path(args.whisper_model, WHISPER_FILES)
+                text = _transcribe(dest, str(whisper_path), args.language)
             rows.append({"audio": str(dest.resolve()), "text": text, "source": source_key, "start_seconds": round(start / SAMPLE_RATE, 3)})
             print(f"{dest.name}: {text or '[transcript pending]'}")
     if not rows:
@@ -129,7 +180,7 @@ def _load_spark(model_path: str, max_seq_length: int):
     from mlx_tune.audio_profiles import TTS_PROFILES
     from mlx_tune.tts import TTSModelWrapper
 
-    spark = load(str(Path(model_path).expanduser()), model_type="spark")
+    spark = load(str(_model_path(model_path, SPARK_FILES)), model_type="spark")
     model = TTSModelWrapper(
         model=spark.model, tokenizer=spark.tokenizer, codec=spark._audio_tokenizer,
         model_name=model_path, codec_model_name=None, max_seq_length=max_seq_length,
@@ -238,10 +289,55 @@ def _load_for_inference(args, adapter):
 
 
 def _speech_segments(text):
-    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text.strip()):
-        words = sentence.split()
-        for start in range(0, len(words), 20):
-            yield " ".join(words[start : start + 20])
+    limit = 26
+    pending = []
+    for paragraph in text.splitlines():
+        for sentence in re.split(r"(?<=[.!?])\s+|(?<=[.!?][\"”’'])\s+", paragraph.strip()):
+            words = sentence.split()
+            if not words:
+                continue
+            if pending and len(pending) + len(words) > limit:
+                yield " ".join(pending)
+                pending = []
+            while len(words) > limit:
+                # Avoid dropping a tiny tail into a separate generation.
+                cut = min(limit, (len(words) + 1) // 2)
+                clauses = [
+                    index for index in range(8, min(limit, len(words) - 7) + 1)
+                    if words[index - 1].endswith((",", ";", ":", "—", "–"))
+                ]
+                if clauses:
+                    cut = min(clauses, key=lambda index: abs(index - cut))
+                yield " ".join(words[:cut])
+                words = words[cut:]
+            pending.extend(words)
+        if pending:
+            yield " ".join(pending)
+            pending = []
+
+
+def _join_speech(chunks, sample_rate):
+    if len(chunks) == 1:
+        return chunks[0][0]
+    pieces = []
+    frame = max(1, sample_rate // 100)
+    margin = round(sample_rate * 0.04)
+    for index, (audio, text) in enumerate(chunks):
+        # Only shorten quiet audio at the edges of separately generated clips.
+        padded = np.pad(audio, (0, -len(audio) % frame))
+        energy = np.sqrt(np.mean(padded.reshape(-1, frame) ** 2, axis=1))
+        audible = np.flatnonzero(energy > max(0.0005, float(energy.max()) * 0.01))
+        leading = trailing = 0
+        if len(audible):
+            leading = max(0, int(audible[0]) * frame - margin) if index else 0
+            if index < len(chunks) - 1:
+                trailing = max(0, len(audio) - (int(audible[-1]) + 1) * frame - margin)
+        pieces.append(audio[leading : len(audio) - trailing])
+        if index < len(chunks) - 1:
+            sentence_end = text.rstrip("\"”’'").endswith((".", "?", "!"))
+            gap = 0.12 if sentence_end else 0.04
+            pieces.append(np.zeros(round(sample_rate * gap), dtype=np.float32))
+    return np.concatenate(pieces)
 
 
 def _generate_without_reference(spark, text, speaker, max_tokens, voice_tokens):
@@ -291,26 +387,26 @@ def _generate_without_reference(spark, text, speaker, max_tokens, voice_tokens):
 
 def _write_speech(spark, text, output, *, reference=None, reference_text=None, speaker=None, max_tokens=1250, voice_tokens=None):
     chunks = []
-    pause = np.zeros(int(spark.sample_rate * 0.15), dtype=np.float32)
     segments = list(_speech_segments(text))
     for index, segment in enumerate(segments, 1):
         print(f"Generating segment {index}/{len(segments)}", flush=True)
-        if chunks:
-            chunks.append(pause)
         if reference:
-            chunks.extend(
+            audio_parts = [
                 np.asarray(result.audio).reshape(-1)
                 for result in spark.generate(segment, ref_audio=reference, ref_text=reference_text,
                                              max_tokens=max_tokens)
-            )
+            ]
         else:
             audio, voice_tokens = _generate_without_reference(
                 spark, segment, speaker, max_tokens, voice_tokens,
             )
-            chunks.append(np.asarray(audio).reshape(-1))
-    if not chunks or not any(chunk.size for chunk in chunks):
-        raise SystemExit("Spark-TTS produced no audio. Try a longer generation limit.")
-    sf.write(output, np.concatenate(chunks), spark.sample_rate)
+            audio_parts = [np.asarray(audio).reshape(-1)]
+        if not any(part.size for part in audio_parts):
+            raise SystemExit(f"Spark-TTS produced no audio for segment {index}. Try a longer generation limit.")
+        chunks.append((np.concatenate(audio_parts), segment))
+    if not chunks:
+        raise SystemExit("Enter text to generate speech.")
+    sf.write(output, _join_speech(chunks, spark.sample_rate), spark.sample_rate)
     print(f"Wrote {output}")
 
 

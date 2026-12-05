@@ -141,8 +141,6 @@ class Workspace:
                 raise ValueError("Wait for the current job to finish or stop it first.")
             args, output = self.command(request)
             env = {**os.environ, "HF_HUB_DISABLE_TELEMETRY": "1"}
-            if request.get("offline", True):
-                env["HF_HUB_OFFLINE"] = "1"
             process = subprocess.Popen(
                 [sys.executable, "-u", "-m", "voiceu.cli", *args], cwd=self.root,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
