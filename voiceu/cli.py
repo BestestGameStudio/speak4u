@@ -386,7 +386,7 @@ def _join_speech(chunks, sample_rate):
     return np.concatenate(pieces)
 
 
-def _generate_without_reference(spark, text, speaker, max_tokens, voice_tokens):
+def _generate_segment(spark, text, speaker, max_tokens, voice_tokens, reference_prefix=None):
     import mlx.core as mx
     from mlx_lm import stream_generate
     from mlx_lm.sample_utils import make_logits_processors, make_sampler
@@ -396,15 +396,18 @@ def _generate_without_reference(spark, text, speaker, max_tokens, voice_tokens):
         prompt = spark.process_prompt_control(speaker or "male", "moderate", "moderate", text)
     else:
         global_tokens = "".join(f"<|bicodec_global_{token}|>" for token in voice_tokens)
+        content = text if reference_prefix is None else f"{reference_prefix[0]} {text}"
         prompt = (
-            f"<|task_tts|><|start_content|>{text}<|end_content|>"
+            f"<|task_tts|><|start_content|>{content}<|end_content|>"
             f"<|start_global_token|>{global_tokens}<|end_global_token|><|start_semantic_token|>"
         )
-    prompt_ids = tokenizer.encode(prompt, add_special_tokens=False)
+        if reference_prefix is not None:
+            prompt += reference_prefix[1]
     sampler = make_sampler(temp=0.8, top_p=0.95, top_k=50)
     logits_processors = make_logits_processors(repetition_penalty=1.3, repetition_context_size=20)
     end_semantic = tokenizer.convert_tokens_to_ids("<|end_semantic_token|>")
 
+    prompt_ids = tokenizer.encode(prompt, add_special_tokens=False)
     for _ in range(3):
         ids = []
         for result in stream_generate(
@@ -424,38 +427,46 @@ def _generate_without_reference(spark, text, speaker, max_tokens, voice_tokens):
                 mx.array([speaker_ids], dtype=mx.int32), mx.array([speech_ids], dtype=mx.int32),
             )
             return audio, speaker_ids
+    if reference_prefix is not None:
+        print("The transcript prompt did not generate complete speech. Retrying with the same reference audio alone.", flush=True)
+        return _generate_segment(spark, text, speaker, max_tokens, voice_tokens)
+    if len(ids) >= max_tokens:
+        raise SystemExit(f"Spark-TTS reached the token limit for {text!r}. Try shorter text or increase --max-tokens.")
     raise SystemExit(
         f"Spark-TTS could not finish the segment {text!r}. It generated "
         f"{len(speaker_ids)} of 32 speaker tokens and {len(speech_ids)} speech tokens. "
-        "Try --reference with a clean voice clip or increase --max-tokens."
+        "Try a different short reference clip with clear speech."
     )
 
 
 def _write_speech(spark, text, output, *, reference=None, reference_text=None, speaker=None,
                   max_tokens=1250, voice_tokens=None, longer_phrases=False):
     chunks = []
-    transcript = reference_text.strip() + " " if reference_text and reference_text.strip() else None
     segments = list(_passage_segments(text, longer_phrases))
+    if not segments:
+        raise SystemExit("Enter text to generate speech.")
+    reference_prefix = None
+    if reference:
+        print("Encoding the reference audio", flush=True)
+        global_ids, semantic_ids = spark._audio_tokenizer.tokenize(str(Path(reference).expanduser()))
+        voice_tokens = _validate_speaker_tokens(np.asarray(global_ids).reshape(-1).tolist())
+        if reference_text and reference_text.strip():
+            semantic_tokens = "".join(
+                f"<|bicodec_semantic_{token}|>" for token in np.asarray(semantic_ids).reshape(-1).tolist()
+            )
+            if semantic_tokens:
+                reference_prefix = reference_text.strip(), semantic_tokens
     for index, (segment, paragraph_end) in enumerate(segments, 1):
         print(f"Generating segment {index}/{len(segments)}", flush=True)
-        if reference:
-            audio_parts = [
-                np.asarray(result.audio).reshape(-1)
-                for result in spark.generate(segment, ref_audio=reference, ref_text=transcript,
-                                             max_tokens=max_tokens)
-            ]
-        else:
-            audio, voice_tokens = _generate_without_reference(
-                spark, segment, speaker, max_tokens, voice_tokens,
-            )
-            audio_parts = [np.asarray(audio).reshape(-1)]
-        if not any(part.size for part in audio_parts):
+        audio, voice_tokens = _generate_segment(
+            spark, segment, speaker, max_tokens, voice_tokens, reference_prefix,
+        )
+        waveform = np.asarray(audio).reshape(-1)
+        if not waveform.size:
             raise SystemExit(f"Spark-TTS produced no audio for segment {index}. Try a longer generation limit.")
         sentence_end = segment.rstrip("\"”’'").endswith((".", "?", "!"))
         gap = 0.24 if paragraph_end else (0.12 if sentence_end else 0.04)
-        chunks.append((np.concatenate(audio_parts), gap))
-    if not chunks:
-        raise SystemExit("Enter text to generate speech.")
+        chunks.append((waveform, gap))
     sf.write(output, _join_speech(chunks, spark.sample_rate), spark.sample_rate)
     print(f"Wrote {output}")
 
