@@ -76,6 +76,7 @@ speak:
 	$(voiceu) speak "$$text" $(call quote,$(OUT)) \
 	  $(call option,--adapter,$(ADAPTER)) $(call option,--reference,$(REFERENCE)) \
 	  $(call option,--reference-text,$(value REFERENCE_TEXT)) $(call option,--speaker,$(SPEAKER)) \
+	  $(call option,--pronunciation,$(value PRONUNCIATION)) $(if $(filter 1,$(LONGER_PHRASES)),--longer-phrases) \
 	  $(call option,--max-tokens,$(MAX_TOKENS)) $(call option,--max-seq-length,$(MAX_SEQ_LENGTH)) \
 	  $(call option,--model,$(MODEL))
 

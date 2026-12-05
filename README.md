@@ -83,7 +83,9 @@ voiceu speak "Your text to read aloud." ./zero-shot.wav --reference ./voice-refe
 voiceu evaluate ./data/manifest.jsonl ./runs/voice-01/final_adapter ./runs/voice-01/evaluation
 ```
 
-`speak` groups short sentences and splits long sentences at clause boundaries when possible. It trims excess silence at joins and writes one WAV. The `--max-tokens` limit applies to each segment.
+`speak` treats single line wraps as spaces and gives blank lines a longer pause. It groups short sentences, splits long sentences at clause boundaries when possible, and trims excess silence at joins. The `--max-tokens` limit applies to each segment.
+
+In the **Generate** tab, open **Pronunciation and phrasing** to enter overrides such as `NASDAQ=naz-dak` or `FBI=eff bee eye`, one per line. These substitutions only affect the spoken text. By default, Voiceu sends `NASDAQ` as `Nasdaq`. Enable **Generate longer phrases together** to give the model more context across sentences. In the CLI, repeat `--pronunciation TERM=SPOKEN` for multiple terms and use `--longer-phrases` for longer chunks.
 
 New adapters save speaker tokens from a training clip. When you run `speak --adapter`, Spark uses those tokens to keep the same voice throughout the passage. You can attach a voice to an older adapter once, using a clean clip from that speaker:
 
@@ -91,7 +93,7 @@ New adapters save speaker tokens from a training clip. When you run `speak --ada
 voiceu bind-voice ./runs/voice-01/final_adapter ./voice-reference.wav
 ```
 
-You can also pass `--reference` to use a specific recording for a single synthesis run.
+You can also pass `--reference` to use a specific recording for a single synthesis run. To try matching its delivery, enter the clip’s exact words in **Reference transcript** or pass them with `--reference-text`. An inaccurate transcript can cut speech short.
 
 `evaluate` uses the first training clip and its transcript as a voice prompt for both the adapted model and the zero-shot base model. It generates speech for each held-out transcript and indexes the original recording and both generated WAVs in `comparisons.csv` for listening comparisons. If the manifest has no validation clips, assign a separate source recording to validation before training.
 

@@ -288,32 +288,49 @@ def _load_for_inference(args, adapter):
     return model.full_model
 
 
-def _speech_segments(text):
-    limit = 26
+def _pronunciation_overrides(text, overrides):
+    aliases = {"NASDAQ": "Nasdaq"}
+    for override in overrides:
+        term, separator, spoken = override.partition("=")
+        term, spoken = term.strip(), spoken.strip()
+        if not separator or not term or not spoken:
+            raise ValueError("Write pronunciation overrides as TERM=spoken text.")
+        aliases[term] = spoken
+    terms = "|".join(re.escape(term) for term in sorted(aliases, key=len, reverse=True))
+    return re.sub(rf"(?<!\w)(?:{terms})(?!\w)", lambda match: aliases[match[0]], text)
+
+
+def _speech_segments(paragraph, limit):
     pending = []
-    for paragraph in text.splitlines():
-        for sentence in re.split(r"(?<=[.!?])\s+|(?<=[.!?][\"”’'])\s+", paragraph.strip()):
-            words = sentence.split()
-            if not words:
-                continue
-            if pending and len(pending) + len(words) > limit:
-                yield " ".join(pending)
-                pending = []
-            while len(words) > limit:
-                # Avoid dropping a tiny tail into a separate generation.
-                cut = min(limit, (len(words) + 1) // 2)
-                clauses = [
-                    index for index in range(8, min(limit, len(words) - 7) + 1)
-                    if words[index - 1].endswith((",", ";", ":", "—", "–"))
-                ]
-                if clauses:
-                    cut = min(clauses, key=lambda index: abs(index - cut))
-                yield " ".join(words[:cut])
-                words = words[cut:]
-            pending.extend(words)
-        if pending:
+    for sentence in re.split(r"(?<=[.!?])\s+|(?<=[.!?][\"”’'])\s+", paragraph.strip()):
+        words = sentence.split()
+        if not words:
+            continue
+        if pending and len(pending) + len(words) > limit:
             yield " ".join(pending)
             pending = []
+        while len(words) > limit:
+            # Leave enough words for the following chunk.
+            cut = min(limit, (len(words) + 1) // 2)
+            clauses = [
+                index for index in range(8, min(limit, len(words) - 7) + 1)
+                if words[index - 1].endswith((",", ";", ":", "—", "–"))
+            ]
+            if clauses:
+                cut = min(clauses, key=lambda index: abs(index - cut))
+            yield " ".join(words[:cut])
+            words = words[cut:]
+        pending.extend(words)
+    if pending:
+        yield " ".join(pending)
+
+
+def _passage_segments(text, longer_phrases):
+    limit = 36 if longer_phrases else 26
+    for paragraph in re.split(r"\n[^\S\n]*\n", text.replace("\r\n", "\n").replace("\r", "\n")):
+        segments = list(_speech_segments(" ".join(paragraph.split()), limit))
+        for index, segment in enumerate(segments, 1):
+            yield segment, index == len(segments)
 
 
 def _join_speech(chunks, sample_rate):
@@ -322,7 +339,7 @@ def _join_speech(chunks, sample_rate):
     pieces = []
     frame = max(1, sample_rate // 100)
     margin = round(sample_rate * 0.04)
-    for index, (audio, text) in enumerate(chunks):
+    for index, (audio, gap) in enumerate(chunks):
         # Only shorten quiet audio at the edges of separately generated clips.
         padded = np.pad(audio, (0, -len(audio) % frame))
         energy = np.sqrt(np.mean(padded.reshape(-1, frame) ** 2, axis=1))
@@ -334,8 +351,6 @@ def _join_speech(chunks, sample_rate):
                 trailing = max(0, len(audio) - (int(audible[-1]) + 1) * frame - margin)
         pieces.append(audio[leading : len(audio) - trailing])
         if index < len(chunks) - 1:
-            sentence_end = text.rstrip("\"”’'").endswith((".", "?", "!"))
-            gap = 0.12 if sentence_end else 0.04
             pieces.append(np.zeros(round(sample_rate * gap), dtype=np.float32))
     return np.concatenate(pieces)
 
@@ -385,15 +400,17 @@ def _generate_without_reference(spark, text, speaker, max_tokens, voice_tokens):
     )
 
 
-def _write_speech(spark, text, output, *, reference=None, reference_text=None, speaker=None, max_tokens=1250, voice_tokens=None):
+def _write_speech(spark, text, output, *, reference=None, reference_text=None, speaker=None,
+                  max_tokens=1250, voice_tokens=None, longer_phrases=False):
     chunks = []
-    segments = list(_speech_segments(text))
-    for index, segment in enumerate(segments, 1):
+    transcript = reference_text.strip() + " " if reference_text and reference_text.strip() else None
+    segments = list(_passage_segments(text, longer_phrases))
+    for index, (segment, paragraph_end) in enumerate(segments, 1):
         print(f"Generating segment {index}/{len(segments)}", flush=True)
         if reference:
             audio_parts = [
                 np.asarray(result.audio).reshape(-1)
-                for result in spark.generate(segment, ref_audio=reference, ref_text=reference_text,
+                for result in spark.generate(segment, ref_audio=reference, ref_text=transcript,
                                              max_tokens=max_tokens)
             ]
         else:
@@ -403,7 +420,9 @@ def _write_speech(spark, text, output, *, reference=None, reference_text=None, s
             audio_parts = [np.asarray(audio).reshape(-1)]
         if not any(part.size for part in audio_parts):
             raise SystemExit(f"Spark-TTS produced no audio for segment {index}. Try a longer generation limit.")
-        chunks.append((np.concatenate(audio_parts), segment))
+        sentence_end = segment.rstrip("\"”’'").endswith((".", "?", "!"))
+        gap = 0.24 if paragraph_end else (0.12 if sentence_end else 0.04)
+        chunks.append((np.concatenate(audio_parts), gap))
     if not chunks:
         raise SystemExit("Enter text to generate speech.")
     sf.write(output, _join_speech(chunks, spark.sample_rate), spark.sample_rate)
@@ -411,6 +430,12 @@ def _write_speech(spark, text, output, *, reference=None, reference_text=None, s
 
 
 def synthesize(args: argparse.Namespace) -> None:
+    if args.reference_text and not args.reference:
+        raise SystemExit("--reference-text needs a matching --reference WAV.")
+    try:
+        text = _pronunciation_overrides(args.text, args.pronunciation)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
     voice_tokens = None
     if args.adapter and not args.reference and not args.speaker:
         voice_path = Path(args.adapter).expanduser() / SPEAKER_TOKEN_FILE
@@ -421,9 +446,10 @@ def synthesize(args: argparse.Namespace) -> None:
             )
         voice_tokens = _validate_speaker_tokens(json.loads(voice_path.read_text(encoding="utf-8")))
     model = _load_for_inference(args, args.adapter)
-    _write_speech(model, args.text, Path(args.output).expanduser(),
+    _write_speech(model, text, Path(args.output).expanduser(),
                   reference=args.reference, reference_text=args.reference_text,
-                  speaker=args.speaker, max_tokens=args.max_tokens, voice_tokens=voice_tokens)
+                  speaker=args.speaker, max_tokens=args.max_tokens, voice_tokens=voice_tokens,
+                  longer_phrases=args.longer_phrases)
 
 
 def evaluate(args: argparse.Namespace) -> None:
@@ -485,6 +511,9 @@ def main() -> None:
     s.add_argument("text"); s.add_argument("output"); s.add_argument("--model", default=MODEL_ID)
     s.add_argument("--adapter"); s.add_argument("--reference", help="Reference WAV for voice cloning")
     s.add_argument("--reference-text", help="Transcript of the reference WAV")
+    s.add_argument("--pronunciation", action="append", default=[], metavar="TERM=SPOKEN",
+                   help="Replace a term just for synthesis. Repeat to add more pronunciations.")
+    s.add_argument("--longer-phrases", action="store_true", help="Generate longer phrases together for more context")
     s.add_argument("--speaker", choices=["male", "female"]); s.add_argument("--max-tokens", type=int, default=1250)
     s.add_argument("--max-seq-length", type=int, default=1024); s.set_defaults(func=synthesize)
     e = sub.add_parser("evaluate", help="Compare adapted and base zero-shot speech on held-out text")

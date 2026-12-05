@@ -27,6 +27,8 @@
   input, select, textarea, button { font: inherit; color: inherit; }
   select, textarea, input:not([type=checkbox]) { width: 100%; background: var(--base); border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; }
   textarea { resize: vertical; min-height: 174px; font-size: 16px; }
+  textarea.short-input { min-height: 64px; font-size: 14px; }
+  label.check { display: flex; align-items: center; gap: 8px; }
   button { cursor: pointer; background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #182015; font-weight: 700; }
   button:disabled { opacity: .44; cursor: default; }
@@ -72,7 +74,22 @@
             <summary>Reference audio</summary>
             <div class="stack">
               <label>Reference WAV<select id="reference"></select></label>
+              <label id="reference-transcript" hidden>Reference transcript (optional)
+                <span class="hint">Enter exactly what the clip says to try matching its delivery.</span>
+                <textarea id="reference-text" class="short-input" rows="2" maxlength="2000"></textarea>
+              </label>
               <div><button class="job-action" id="bind" type="button">Save as this adapter’s voice</button></div>
+            </div>
+          </details>
+          <details class="options">
+            <summary>Pronunciation and phrasing</summary>
+            <div class="stack">
+              <label>Pronunciation overrides
+                <span class="hint">One replacement per line. Your script stays as written.</span>
+                <textarea id="pronunciation" class="short-input" rows="2" maxlength="4000"
+                  placeholder="NASDAQ=naz-dak&#10;FBI=eff bee eye"></textarea>
+              </label>
+              <label class="check"><input type="checkbox" id="longer-phrases"> Generate longer phrases together</label>
             </div>
           </details>
         </form>
@@ -186,6 +203,7 @@
     el('folder-hint').textContent = inventory.folders[el('folder').value]
       ? 'Clips are ready. Review the transcripts before training.' : 'Prepare clips before training.';
     el('bind').hidden = !item;
+    el('reference-transcript').hidden = !el('reference').value;
     el('bind').disabled = active || submitting || !item || !el('reference').value;
   }
 
@@ -280,6 +298,9 @@
         body: JSON.stringify({
           action, text: audioAction ? el('text').value : '',
           adapter, reference: audioAction ? el('reference').value : '',
+          referenceText: action === 'speak' && el('reference').value ? el('reference-text').value : '',
+          pronunciation: action === 'speak' ? el('pronunciation').value : '',
+          longerPhrases: action === 'speak' && el('longer-phrases').checked,
           folder: el('folder').value, run: el('run').value.trim(), steps: el('steps').valueAsNumber,
         }),
       });
@@ -291,9 +312,14 @@
   el('voice-form').onsubmit = event => { event.preventDefault(); start('speak'); };
   el('train-form').onsubmit = event => event.preventDefault();
   for (const button of document.querySelectorAll('[data-action]')) button.onclick = () => start(button.dataset.action);
-  for (const id of ['folder', 'reference']) el(id).onchange = voiceHint;
+  el('folder').onchange = voiceHint;
+  el('reference').onchange = () => {
+    el('reference-text').value = '';
+    voiceHint();
+  };
   el('adapter').onchange = () => {
     el('reference').value = '';
+    el('reference-text').value = '';
     voiceHint();
     showReferenceIfNeeded();
   };

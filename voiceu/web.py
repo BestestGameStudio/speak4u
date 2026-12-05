@@ -93,9 +93,28 @@ class Workspace:
                 raise ValueError("Enter between 1 and 12,000 characters of text.")
             if selected and not selected["hasVoice"] and not reference:
                 raise ValueError("This adapter needs a reference WAV. Choose one or save it with Bind voice.")
+            reference_text = request.get("referenceText", "")
+            if not isinstance(reference_text, str) or len(reference_text) > 2000:
+                raise ValueError("Keep the reference transcript under 2,000 characters.")
+            if reference_text.strip():
+                if ref_path is None:
+                    raise ValueError("Choose the WAV that matches the reference transcript.")
+                ref_args.append("--reference-text=" + reference_text.strip())
+            pronunciation_text = request.get("pronunciation", "")
+            if not isinstance(pronunciation_text, str) or len(pronunciation_text) > 4000:
+                raise ValueError("Keep pronunciation overrides under 4,000 characters.")
+            speech_args = []
+            for line in pronunciation_text.splitlines():
+                if line.strip():
+                    term, _, spoken = line.partition("=")
+                    if not term.strip() or not spoken.strip():
+                        raise ValueError("Write one pronunciation per line, like NASDAQ=naz-dak.")
+                    speech_args.append("--pronunciation=" + line.strip())
+            if request.get("longerPhrases") is True:
+                speech_args.append("--longer-phrases")
             output = stamp + ".wav"
             self.output.mkdir(exist_ok=True)
-            args = ["speak", *adapter_args, *ref_args, "--", text, str(inside(self.output, output))]
+            args = ["speak", *adapter_args, *ref_args, *speech_args, "--", text, str(inside(self.output, output))]
         elif action == "bind-voice":
             if not (selected and reference):
                 raise ValueError("Choose an adapter and a reference WAV.")
