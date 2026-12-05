@@ -12,9 +12,15 @@ import re
 import signal
 import subprocess
 import sys
+from tempfile import NamedTemporaryFile
 from threading import Lock, Thread
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
+
+from . import AUDIO_EXTENSIONS
+
+
+MAX_UPLOAD_BYTES = 512 * 1024 * 1024
 
 
 def inside(root, name):
@@ -22,6 +28,14 @@ def inside(root, name):
     if not path.is_relative_to(root):
         raise ValueError("The selected path is outside its workspace folder.")
     return path
+
+
+def recording_name(name, label):
+    name = name.strip()
+    if (not name or name.startswith(".") or len(name.encode()) > 220
+            or re.search(r"[/\\:\x00-\x1f\x7f]", name)):
+        raise ValueError(f"Use a plain {label} name without slashes, colons, or hidden prefixes.")
+    return name
 
 
 class Workspace:
@@ -68,6 +82,47 @@ class Workspace:
             ],
             "outputs": sorted(self.files(self.output, "**/*.wav"), reverse=True)[:100],
         }
+
+    def upload_recording(self, folder, filename, reader, size):
+        folder = recording_name(folder, "folder")
+        name = Path(recording_name(filename, "file"))
+        if name.suffix.lower() not in AUDIO_EXTENSIONS:
+            raise ValueError("Choose a WAV, M4A, MP3, FLAC, AIFF, or OGG audio file.")
+        if not 0 < size <= MAX_UPLOAD_BYTES:
+            raise ValueError("Each recording must be nonempty and no larger than 512 MB.")
+
+        destination = self.recordings / folder
+        with self.lock:
+            if self.process is not None:
+                raise ValueError("Wait for the current job to finish before uploading recordings.")
+            if destination.is_symlink():
+                raise ValueError("Choose a recordings folder in this workspace.")
+            destination.mkdir(parents=True, exist_ok=True)
+
+        with NamedTemporaryFile(dir=destination, prefix=".upload-", suffix=".part", delete=False) as file:
+            temporary = Path(file.name)
+            try:
+                remaining = size
+                while remaining:
+                    chunk = reader.read(min(remaining, 65536))
+                    if not chunk:
+                        raise ValueError("The upload ended early. Choose the file again.")
+                    file.write(chunk)
+                    remaining -= len(chunk)
+                file.close()
+                with self.lock:
+                    if self.process is not None:
+                        raise ValueError("Wait for the current job to finish before uploading recordings.")
+                    for number in range(1, 10001):
+                        saved = name.name if number == 1 else f"{name.stem} ({number}){name.suffix}"
+                        try:
+                            os.link(temporary, destination / saved)
+                            return {"folder": folder, "name": saved}
+                        except FileExistsError:
+                            continue
+                    raise ValueError("Too many recordings share this name. Rename the file and try again.")
+            finally:
+                temporary.unlink(missing_ok=True)
 
     def command(self, request):
         inventory = self.inventory()
@@ -295,8 +350,26 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if (self.headers.get("Host") != self.host
-                or self.headers.get("Origin") != f"http://{self.host}"
-                or self.headers.get_content_type() != "application/json"):
+                or self.headers.get("Origin") != f"http://{self.host}"):
+            self.send_error(403)
+            return
+        target = urlsplit(self.path)
+        if target.path == "/api/recordings":
+            if self.headers.get_content_type() != "application/octet-stream":
+                self.json({"error": "Send one audio file per upload."}, 415)
+                return
+            query = parse_qs(target.query)
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                result = self.workspace.upload_recording(
+                    query.get("folder", [""])[0], query.get("name", [""])[0], self.rfile, size,
+                )
+            except (ValueError, OSError) as exc:
+                self.json({"error": str(exc)}, 400)
+                return
+            self.json(result, 201)
+            return
+        if self.headers.get_content_type() != "application/json":
             self.send_error(403)
             return
         if self.path == "/api/stop":

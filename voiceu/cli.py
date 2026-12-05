@@ -14,6 +14,8 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
+from . import AUDIO_EXTENSIONS
+
 MODEL_ID = "mlx-community/Spark-TTS-0.5B-bf16"
 SAMPLE_RATE = 16_000
 SPEAKER_TOKEN_COUNT = 32
@@ -97,7 +99,7 @@ def prepare(args: argparse.Namespace) -> None:
     sources = sorted(
         p for p in root.rglob("*")
         if p.is_file() and not p.resolve().is_relative_to(wav_dir.resolve())
-        and p.suffix.lower() in {".wav", ".flac", ".aiff", ".aif", ".ogg", ".mp3", ".m4a"}
+        and p.suffix.lower() in AUDIO_EXTENSIONS
     )
     if not sources:
         raise SystemExit(f"No supported audio recordings found in {root}")

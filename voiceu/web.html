@@ -111,6 +111,19 @@
         <form id="train-form">
           <label>Recordings folder<select id="folder"></select></label>
           <p id="folder-hint" class="hint"></p>
+          <details id="upload-options" class="options">
+            <summary>Upload recordings</summary>
+            <div class="stack">
+              <label>New folder name (optional)
+                <input id="upload-folder" maxlength="80" placeholder="Leave blank to use the selected folder">
+              </label>
+              <label>Audio files
+                <input id="upload-files" type="file" multiple accept=".wav,.m4a,.mp3,.flac,.aiff,.aif,.ogg">
+              </label>
+              <div><button id="upload" type="button" disabled>Upload files</button></div>
+              <p id="upload-status" class="hint" role="status"></p>
+            </div>
+          </details>
           <div><button class="job-action" data-action="prepare" type="button">Prepare clips</button></div>
           <div class="grid">
             <label>New run name<input id="run" placeholder="e.g. mitra-v3" maxlength="80"></label>
@@ -153,6 +166,7 @@
   let lastJob = '';
   let submitting = false;
   let active = false;
+  let uploading = false;
 
   const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
   function showTab(tab) {
@@ -204,7 +218,7 @@
       ? 'Clips are ready. Review the transcripts before training.' : 'Prepare clips before training.';
     el('bind').hidden = !item;
     el('reference-transcript').hidden = !el('reference').value;
-    el('bind').disabled = active || submitting || !item || !el('reference').value;
+    el('bind').disabled = active || submitting || uploading || !item || !el('reference').value;
   }
 
   function showReferenceIfNeeded() {
@@ -232,6 +246,7 @@
     select('adapter', [...voices, ['', 'Spark-TTS base model']], preferred?.[0] || '');
     select('training-adapter', [['', 'Choose an adapter'], ...models], '');
     select('folder', Object.keys(inventory.folders).map(folder => [folder, folder]), 'Mitra');
+    if (!el('folder').options.length) el('upload-options').open = true;
     select('reference', [['', 'Use default voice'], ...inventory.references.map(item => [item.path, item.label])], '');
     voiceHint();
     if (firstLoad) showReferenceIfNeeded();
@@ -251,8 +266,59 @@
   }
 
   function updateButtons() {
-    document.querySelectorAll('.job-action').forEach(button => button.disabled = active || submitting);
+    const busy = active || submitting || uploading;
+    document.querySelectorAll('.job-action').forEach(button => button.disabled = busy);
+    el('upload').disabled = busy || !el('upload-files').files.length;
+    el('upload-files').disabled = uploading;
+    el('upload-folder').disabled = uploading;
     voiceHint();
+  }
+
+  async function uploadRecordings() {
+    const folder = el('upload-folder').value.trim() || el('folder').value;
+    const files = Array.from(el('upload-files').files);
+    const status = el('upload-status');
+    if (!folder) {
+      status.textContent = 'Enter a new folder name to upload these recordings.';
+      return;
+    }
+    uploading = true;
+    updateButtons();
+    let saved = 0;
+    let savedFolder = '';
+    const renamed = [], failures = [];
+    try {
+      for (const [index, file] of files.entries()) {
+        status.textContent = 'Uploading ' + (index + 1) + ' of ' + files.length + ' · ' + file.name;
+        try {
+          const query = new URLSearchParams({folder, name: file.name});
+          const result = await request('/api/recordings?' + query, {
+            method: 'POST', headers: {'Content-Type': 'application/octet-stream'}, body: file,
+          });
+          saved++;
+          savedFolder = result.folder;
+          if (result.name !== file.name) renamed.push(result.name);
+        } catch (err) {
+          failures.push(file.name + ' · ' + err.message);
+        }
+      }
+      if (saved) {
+        status.textContent = 'Saved ' + saved + ' of ' + files.length + ' in ' + savedFolder + '. Click Prepare clips.';
+        if (renamed.length) status.textContent += ' Renamed to avoid duplicates: ' + renamed.join(', ') + '.';
+        el('upload-files').value = '';
+        el('upload-folder').value = '';
+        await refresh();
+        el('folder').value = savedFolder;
+      } else {
+        status.textContent = 'No recordings were uploaded.';
+      }
+      if (failures.length) status.textContent += ' ' + failures.join(' / ');
+    } catch (err) {
+      status.textContent += ' Could not refresh folders. ' + err.message;
+    } finally {
+      uploading = false;
+      updateButtons();
+    }
   }
 
   async function poll() {
@@ -311,6 +377,8 @@
 
   el('voice-form').onsubmit = event => { event.preventDefault(); start('speak'); };
   el('train-form').onsubmit = event => event.preventDefault();
+  el('upload-files').onchange = updateButtons;
+  el('upload').onclick = uploadRecordings;
   for (const button of document.querySelectorAll('[data-action]')) button.onclick = () => start(button.dataset.action);
   el('folder').onchange = voiceHint;
   el('reference').onchange = () => {

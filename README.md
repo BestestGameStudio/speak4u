@@ -20,7 +20,7 @@ Set `RUN` to a new directory for a separate training run. The default output for
 
 ## Use the browser UI
 
-Run `make ui` and open [Voiceu Studio](http://127.0.0.1:8765). In **Generate**, choose a voice, enter text, and click **Generate speech**. Use **Train** to prepare recordings, train an adapter, resume a run, or evaluate a model against held-out clips. Progress stays visible in either tab.
+Run `make ui` and open [Voiceu Studio](http://127.0.0.1:8765). In **Generate**, choose a voice, enter text, and click **Generate speech**. In **Train → Upload recordings**, select an existing folder or enter a new folder name, choose your audio files, and click **Upload files**. Studio saves them under `VoiceRecordings/` and selects the folder. Click **Prepare clips** to segment and transcribe the files before training. Progress stays visible in either tab.
 
 - `VoiceRecordings/<name>/` contains the source recordings.
 - `data/<name>/` contains the prepared clips and transcript manifest.
