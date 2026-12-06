@@ -11,12 +11,13 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import numpy as np
 import soundfile as sf
 
 from . import AUDIO_EXTENSIONS
-from .models import QWEN_REFERENCE_AUDIO, QWEN_REFERENCE_TEXT, SPARK_MODEL, resolve_base
+from .models import QWEN_BOUND_REFERENCE, QWEN_REFERENCE_AUDIO, QWEN_REFERENCE_TEXT, SPARK_MODEL, resolve_base
 
 MODEL_ID = SPARK_MODEL
 SAMPLE_RATE = 16_000
@@ -257,11 +258,22 @@ def _validate_speaker_tokens(tokens):
 
 
 def _save_speaker_tokens(adapter, tokens):
-    (adapter / SPEAKER_TOKEN_FILE).write_text(json.dumps(tokens) + "\n", encoding="utf-8")
+    with NamedTemporaryFile(dir=adapter, mode="w", encoding="utf-8", delete=False) as file:
+        draft = Path(file.name)
+        try:
+            file.write(json.dumps(tokens) + "\n")
+            file.close()
+            draft.replace(adapter / SPEAKER_TOKEN_FILE)
+        finally:
+            draft.unlink(missing_ok=True)
 
 
 def _saved_qwen_reference(adapter):
     directory = Path(adapter).expanduser()
+    bound = directory / QWEN_BOUND_REFERENCE
+    if bound.is_file():
+        with sf.SoundFile(bound) as audio:
+            return str(bound), json.loads(audio.comment)["transcript"]
     audio, transcript = directory / QWEN_REFERENCE_AUDIO, directory / QWEN_REFERENCE_TEXT
     if not audio.is_file() or not transcript.is_file():
         return None, None
@@ -270,12 +282,27 @@ def _saved_qwen_reference(adapter):
 
 def bind_voice(args):
     directory = Path(args.adapter).expanduser()
+    reference = Path(args.reference).expanduser()
     model_name, family = _selected_base(args.model, directory)
     if family == "qwen3_tts":
-        raise SystemExit("Qwen3-TTS uses a reference WAV and its transcript. Set them when generating speech.")
-    model, _ = _load_spark(model_name, 1024)
-    _save_speaker_tokens(directory, _encode_speaker(model.full_model, Path(args.reference).expanduser()))
-    print(f"Saved speaker tokens in {directory / SPEAKER_TOKEN_FILE}")
+        with NamedTemporaryFile(dir=directory, suffix=".wav", delete=False) as file:
+            draft = Path(file.name)
+        try:
+            shutil.copyfile(reference, draft)
+            with sf.SoundFile(draft, mode="r+") as audio:
+                if audio.format not in {"WAV", "WAVEX", "RF64"} or not len(audio):
+                    raise SystemExit("Choose a nonempty reference WAV.")
+                # Store waveform and text together so readers see a complete binding.
+                audio.comment = json.dumps({"transcript": (args.reference_text or "").strip()})
+            draft.replace(directory / QWEN_BOUND_REFERENCE)
+        except sf.LibsndfileError as exc:
+            raise SystemExit(f"Could not save the reference WAV: {exc}") from exc
+        finally:
+            draft.unlink(missing_ok=True)
+    else:
+        model, _ = _load_spark(model_name, 1024)
+        _save_speaker_tokens(directory, _encode_speaker(model.full_model, reference))
+    print(f"Saved the default voice for {directory}.")
 
 
 def train(args: argparse.Namespace) -> None:
@@ -605,10 +632,11 @@ def evaluate(args: argparse.Namespace) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(prog="voiceu", description="Local Spark-TTS fine-tuning and inference")
     sub = parser.add_subparsers(dest="command", required=True)
-    b = sub.add_parser("bind-voice", help="Save speaker tokens for an existing adapter using a reference clip")
+    b = sub.add_parser("bind-voice", help="Save a reference clip as an adapter’s default voice")
     b.add_argument("adapter")
     b.add_argument("reference")
     b.add_argument("--model", help="Override the base model recorded in the adapter config")
+    b.add_argument("--reference-text", help="Transcript of the reference WAV for Qwen3-TTS")
     b.set_defaults(func=bind_voice)
     p = sub.add_parser("prepare", help="Segment recordings and transcribe clips locally with MLX Whisper")
     p.add_argument("input"); p.add_argument("output")

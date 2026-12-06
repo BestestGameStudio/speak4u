@@ -97,11 +97,13 @@ voiceu evaluate ./data/manifest.jsonl ./runs/voice-01/final_adapter ./runs/voice
 
 In the **Generate** tab, open **Pronunciation and phrasing** to enter overrides such as `NASDAQ=naz-dak` or `FBI=eff bee eye`, one per line. These substitutions only affect the spoken text. By default, Voiceu sends `NASDAQ` as `Nasdaq`. Enable **Generate longer phrases together** to give the model more context across sentences. In the CLI, repeat `--pronunciation TERM=SPOKEN` for multiple terms and use `--longer-phrases` for longer chunks.
 
-New Spark adapters save speaker tokens from a training clip. Qwen3-TTS adapters save the reference WAV and transcript. `speak --adapter` loads the adapter’s base model and saved voice reference. You can attach speaker tokens to an older Spark adapter using a clean clip from that speaker:
+New Spark adapters save speaker tokens from a training clip. Qwen3-TTS adapters save the reference WAV and transcript. `speak --adapter` loads the adapter’s base model and saved voice. To change it, choose a reference WAV in Studio and click **Save as this adapter’s default voice**. Studio returns to **Use saved adapter voice** after saving. Generate new speech to hear the change. You can also save a reference with the CLI:
 
 ```sh
 voiceu bind-voice ./runs/voice-01/final_adapter ./voice-reference.wav
 ```
+
+For a Qwen3-TTS adapter, you can include the clip’s transcript with `--reference-text`.
 
 In Studio, open **Generate → Reference audio** to select a prepared clip, upload one, or record up to 30 seconds with your microphone. Click **Use and transcribe** after previewing a recording. Voiceu runs local Whisper, then selects the new WAV and fills **Reference transcript**. Select **Spark-TTS base model** for voice cloning without training. Correct the transcript to match the clip, or clear it to use the WAV alone. In the CLI, use `--reference` and optionally `--reference-text` to match a specific clip and its delivery. An inaccurate transcript can cut speech short.
 

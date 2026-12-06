@@ -18,7 +18,10 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from . import AUDIO_EXTENSIONS
-from .models import QWEN_REFERENCE_AUDIO, QWEN_REFERENCE_TEXT, SPARK_MODEL, TRAINING_MODELS, adapter_family
+from .models import (
+    QWEN_BOUND_REFERENCE, QWEN_REFERENCE_AUDIO, QWEN_REFERENCE_TEXT,
+    SPARK_MODEL, TRAINING_MODELS, adapter_family,
+)
 
 
 MAX_UPLOAD_BYTES = 512 * 1024 * 1024
@@ -104,13 +107,16 @@ class Workspace:
                 family = adapter_family(path)
             except (OSError, ValueError):
                 continue
-            voice_files = (
-                (QWEN_REFERENCE_AUDIO, QWEN_REFERENCE_TEXT) if family == "qwen3_tts" else ("speaker_tokens.json",)
-            )
+            if family == "qwen3_tts":
+                has_voice = (path / QWEN_BOUND_REFERENCE).is_file() or all(
+                    (path / file).is_file() for file in (QWEN_REFERENCE_AUDIO, QWEN_REFERENCE_TEXT)
+                )
+            else:
+                has_voice = (path / "speaker_tokens.json").is_file()
             adapters.append({
                 "path": str(directory),
                 "family": family,
-                "hasVoice": all((path / file).is_file() for file in voice_files),
+                "hasVoice": has_voice,
                 "checkpoint": "checkpoints" in directory.parts,
             })
         transcripts = self.prepared_transcripts()
@@ -351,9 +357,15 @@ class Workspace:
             self.output.mkdir(exist_ok=True)
             args = ["speak", *adapter_args, *ref_args, *speech_args, "--", text, str(inside(self.output, output))]
         elif action == "bind-voice":
-            if not (selected and selected["family"] == "spark" and reference):
-                raise ValueError("Choose a Spark-TTS adapter and a reference WAV.")
+            if not (selected and reference):
+                raise ValueError("Choose an adapter and a reference WAV.")
             args = ["bind-voice", str(inside(self.runs, adapter)), str(ref_path)]
+            if selected["family"] == "qwen3_tts":
+                transcript = request.get("referenceText", "")
+                if not isinstance(transcript, str) or len(transcript) > 2000:
+                    raise ValueError("Keep the reference transcript under 2,000 characters.")
+                args.append("--reference-text=" + transcript.strip())
+            output = adapter
         elif action in ("prepare", "train", "resume", "evaluate"):
             folder = request.get("folder")
             if not isinstance(folder, str) or folder not in inventory["folders"]:

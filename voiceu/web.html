@@ -109,7 +109,10 @@
                 <span class="hint">Prepared and uploaded clips fill this in. Correct it to match the WAV, or clear it to use audio alone.</span>
                 <textarea id="reference-text" class="short-input" rows="2" maxlength="2000"></textarea>
               </label>
-              <div><button class="job-action" id="bind" type="button">Save as this adapter’s voice</button></div>
+              <div id="bind-options" class="stack">
+                <p class="hint">Choose a WAV to replace the adapter’s saved voice.</p>
+                <div><button class="job-action" id="bind" type="button">Save as this adapter’s default voice</button></div>
+              </div>
             </div>
           </details>
           <details class="options">
@@ -367,14 +370,16 @@
   function voiceHint() {
     const item = inventory.adapters.find(adapter => adapter.path === el('adapter').value);
     const needsReference = item && !item.hasVoice;
-    const canBind = item && item.family !== 'qwen3_tts';
     el('voice-hint').hidden = !needsReference;
     el('voice-hint').textContent = needsReference ? 'Choose a reference WAV for this adapter.' : '';
     el('folder-hint').textContent = inventory.folders[el('folder').value]
       ? 'Clips are ready. Review the transcripts before training.' : 'Prepare clips before training.';
-    el('bind').hidden = !canBind;
+    el('bind-options').hidden = !item;
+    if (el('reference').options.length) {
+      el('reference').options[0].textContent = item ? 'Use saved adapter voice' : 'No reference WAV';
+    }
     el('reference-transcript').hidden = !el('reference').value;
-    el('bind').disabled = active || submitting || uploading || Boolean(microphone) || !canBind || !el('reference').value;
+    el('bind').disabled = active || submitting || uploading || Boolean(microphone) || !item || !el('reference').value;
   }
 
   function showReferenceIfNeeded() {
@@ -505,7 +510,7 @@
     el('training-model').closest('label').hidden = !trainingModels.length;
     select('folder', Object.keys(inventory.folders).map(folder => [folder, folder]), 'Mitra');
     if (!el('folder').options.length) el('upload-options').open = true;
-    select('reference', [['', 'Use default voice'], ...inventory.references.map(item => [item.path, item.label])], '');
+    select('reference', [['', 'Use saved adapter voice'], ...inventory.references.map(item => [item.path, item.label])], '');
     select('weight-adapter', [['', 'Choose an adapter'], ...sparkAdapters.map(item => [item.path, item.path])], '');
     const refs = inventory.references.map(item => [item.path, item.label]);
     singing.setVoices(sparkAdapters, inventory.references);
@@ -788,6 +793,9 @@
       if (job.action === 'sing' && job.status === 'done' && job.output) singing.play(job.output);
       if (job.status === 'failed') el('job-details').open = true;
       await refresh();
+      if (job.action === 'bind-voice' && job.status === 'done' && el('adapter').value === job.output) {
+        selectReference('');
+      }
       if ((job.action === 'weight-space' || job.action === 'resume-weight-space')
           && inventory.experiments?.includes(job.output)) {
         el('weight-experiment').value = job.output;
@@ -814,7 +822,7 @@
         body: JSON.stringify({
           action, text: audioAction ? el('text').value : '',
           adapter, reference: audioAction ? el('reference').value : '',
-          referenceText: action === 'speak' && el('reference').value ? el('reference-text').value : '',
+          referenceText: audioAction && el('reference').value ? el('reference-text').value : '',
           pronunciation: action === 'speak' ? el('pronunciation').value : '',
           longerPhrases: action === 'speak' && el('longer-phrases').checked,
           model: action === 'train' ? el('training-model').value : undefined,

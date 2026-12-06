@@ -12,6 +12,7 @@ TRAINING_MODELS = {
 }
 QWEN_REFERENCE_AUDIO = "reference.wav"
 QWEN_REFERENCE_TEXT = "reference.txt"
+QWEN_BOUND_REFERENCE = "bound_reference.wav"
 
 
 def model_family(name):
