@@ -7,6 +7,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -15,8 +16,9 @@ import numpy as np
 import soundfile as sf
 
 from . import AUDIO_EXTENSIONS
+from .models import QWEN_REFERENCE_AUDIO, QWEN_REFERENCE_TEXT, SPARK_MODEL, resolve_base
 
-MODEL_ID = "mlx-community/Spark-TTS-0.5B-bf16"
+MODEL_ID = SPARK_MODEL
 SAMPLE_RATE = 16_000
 WHISPER_MODEL_ID = "mlx-community/whisper-small-mlx"
 SPEAKER_TOKEN_COUNT = 32
@@ -29,6 +31,11 @@ SPARK_FILES = (
     ("BiCodec/config.yaml",), ("BiCodec/model.safetensors",),
     ("wav2vec2-large-xlsr-53/config.json",), ("wav2vec2-large-xlsr-53/model.safetensors",),
     ("wav2vec2-large-xlsr-53/preprocessor_config.json",),
+)
+QWEN_FILES = (
+    ("config.json",), ("vocab.json",), ("merges.txt",), ("tokenizer_config.json",),
+    ("model.safetensors", "model.safetensors.index.json"),
+    ("speech_tokenizer/config.json",), ("speech_tokenizer/model.safetensors",),
 )
 WHISPER_FILES = (("config.json",), ("weights.safetensors", "weights.npz"))
 
@@ -220,6 +227,21 @@ def _load_spark(model_path: str, max_seq_length: int):
     return model, spark.tokenizer
 
 
+def _load_training_base(model_name, family, max_seq_length):
+    if family == "qwen3_tts":
+        from .qwen_tts import load_qwen
+
+        return load_qwen(_model_path(model_name, QWEN_FILES), model_name, max_seq_length)
+    return _load_spark(model_name, max_seq_length)
+
+
+def _selected_base(model, adapter=None):
+    try:
+        return resolve_base(model, adapter)
+    except (ValueError, OSError) as exc:
+        raise SystemExit(str(exc)) from exc
+
+
 def _encode_speaker(spark, audio):
     tokens, _ = spark._audio_tokenizer.tokenize(str(audio))
     return _validate_speaker_tokens(np.asarray(tokens).reshape(-1).tolist())
@@ -238,20 +260,27 @@ def _save_speaker_tokens(adapter, tokens):
     (adapter / SPEAKER_TOKEN_FILE).write_text(json.dumps(tokens) + "\n", encoding="utf-8")
 
 
+def _saved_qwen_reference(adapter):
+    directory = Path(adapter).expanduser()
+    audio, transcript = directory / QWEN_REFERENCE_AUDIO, directory / QWEN_REFERENCE_TEXT
+    if not audio.is_file() or not transcript.is_file():
+        return None, None
+    return str(audio), transcript.read_text(encoding="utf-8").strip()
+
+
 def bind_voice(args):
     directory = Path(args.adapter).expanduser()
-    try:
-        config = json.loads((directory / "adapter_config.json").read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        raise SystemExit(f"No adapter config in {directory}") from None
-    model, _ = _load_spark(args.model or config["model_name"], 1024)
+    model_name, family = _selected_base(args.model, directory)
+    if family == "qwen3_tts":
+        raise SystemExit("Qwen3-TTS uses a reference WAV and its transcript. Set them when generating speech.")
+    model, _ = _load_spark(model_name, 1024)
     _save_speaker_tokens(directory, _encode_speaker(model.full_model, Path(args.reference).expanduser()))
     print(f"Saved speaker tokens in {directory / SPEAKER_TOKEN_FILE}")
 
 
 def train(args: argparse.Namespace) -> None:
     if sys.platform != "darwin" or not os.uname().machine == "arm64":
-        raise SystemExit("Spark-TTS MLX training requires Apple silicon running macOS")
+        raise SystemExit("MLX voice training requires Apple silicon running macOS")
     try:
         from mlx_tune import FastTTSModel, TTSSFTTrainer, TTSSFTConfig, TTSDataCollator
     except ImportError as exc:
@@ -261,14 +290,34 @@ def train(args: argparse.Namespace) -> None:
     training = [dict(audio=r["audio"], text=r["text"]) for r in rows if r.get("split") == "train"]
     if not training:
         raise SystemExit(f"No training clips in {manifest}. Prepare the recordings again to rebuild the split.")
+    model_name, family = _selected_base(args.model, args.resume)
     output = Path(args.output).expanduser()
     output.mkdir(parents=True, exist_ok=True)
-    model, tokenizer = _load_spark(args.model, args.max_seq_length)
+    model, tokenizer = _load_training_base(model_name, family, args.max_seq_length)
     if args.resume:
         _load_adapter(model, args.resume)
     else:
         FastTTSModel.get_peft_model(model, r=args.rank, lora_alpha=args.rank, target_modules=LORA_TARGETS)
-    speaker_tokens = _encode_speaker(model.full_model, training[0]["audio"])
+    sample_rate = 24_000 if family == "qwen3_tts" else SAMPLE_RATE
+    speaker_tokens = _encode_speaker(model.full_model, training[0]["audio"]) if family == "spark" else None
+    prompt_audio, prompt_text = training[0]["audio"], training[0]["text"]
+    if family == "qwen3_tts" and args.resume:
+        saved_audio, saved_text = _saved_qwen_reference(args.resume)
+        if saved_audio:
+            prompt_audio, prompt_text = saved_audio, saved_text
+
+    def save_voice(directory):
+        if speaker_tokens is not None:
+            _save_speaker_tokens(directory, speaker_tokens)
+            return
+        config = directory / "adapter_config.json"
+        metadata = json.loads(config.read_text(encoding="utf-8"))
+        metadata["base_family"] = family
+        config.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+        reference = directory / QWEN_REFERENCE_AUDIO
+        if Path(prompt_audio).resolve() != reference.resolve():
+            shutil.copyfile(prompt_audio, reference)
+        (directory / QWEN_REFERENCE_TEXT).write_text(prompt_text + "\n", encoding="utf-8")
     collator = TTSDataCollator(model=model, tokenizer=tokenizer, max_seq_length=args.max_seq_length)
 
     def collate_local_wavs(samples):
@@ -277,16 +326,19 @@ def train(args: argparse.Namespace) -> None:
             audio, rate = sf.read(sample["audio"], dtype="float32", always_2d=True)
             if rate != SAMPLE_RATE or not 3 * rate <= len(audio) <= 10 * rate:
                 raise ValueError(f"Expected a 3–10 second 16 kHz WAV: {sample['audio']}")
-            batch.append({"text": sample["text"], "audio": {
-                "array": audio.mean(axis=1), "sampling_rate": rate,
-            }})
+            wave = audio.mean(axis=1)
+            if sample_rate != rate:
+                from scipy.signal import resample_poly
+
+                wave = resample_poly(wave, 3, 2)
+            batch.append({"text": sample["text"], "audio": {"array": wave, "sampling_rate": sample_rate}})
         return collator(batch)
     config_kwargs = dict(
         output_dir=str(output), per_device_train_batch_size=1,
         gradient_accumulation_steps=args.gradient_accumulation,
         learning_rate=args.learning_rate, max_steps=args.steps,
         logging_steps=1,
-        sample_rate=SAMPLE_RATE, train_on_completions=True,
+        sample_rate=sample_rate, train_on_completions=True,
         max_seq_length=args.max_seq_length,
     )
     trainer = TTSSFTTrainer(model=model, tokenizer=tokenizer, data_collator=collate_local_wavs, train_dataset=training, args=TTSSFTConfig(**config_kwargs))
@@ -296,14 +348,14 @@ def train(args: argparse.Namespace) -> None:
         if model._lora_applied:
             path = output / "checkpoints" / "adapter-interrupted"
             model.save_pretrained(str(path))
-            _save_speaker_tokens(path, speaker_tokens)
+            save_voice(path)
             print(f"\nAdapter checkpoint saved to {path}; resume with --resume {path}")
         raise SystemExit(130)
     adapter_dir = output / "final_adapter"
     model.save_pretrained(str(adapter_dir))
-    _save_speaker_tokens(adapter_dir, speaker_tokens)
-    _save_speaker_tokens(output / "adapters", speaker_tokens)
-    (output / "run.json").write_text(json.dumps({"model": args.model, "rank": model.lora_config["r"], "learning_rate": args.learning_rate, "gradient_accumulation": args.gradient_accumulation, "steps": args.steps, "train_clips": len(training), "metrics": result.metrics}, indent=2, default=str), encoding="utf-8")
+    save_voice(adapter_dir)
+    save_voice(output / "adapters")
+    (output / "run.json").write_text(json.dumps({"model": model_name, "base_family": family, "rank": model.lora_config["r"], "learning_rate": args.learning_rate, "gradient_accumulation": args.gradient_accumulation, "steps": args.steps, "train_clips": len(training), "metrics": result.metrics}, indent=2, default=str), encoding="utf-8")
     print(f"Adapter saved to {adapter_dir}")
 
 
@@ -312,7 +364,8 @@ def _load_for_inference(args, adapter):
         from mlx_tune import FastTTSModel
     except ImportError as exc:
         raise SystemExit("Install mlx-tune with audio support first") from exc
-    model, _ = _load_spark(args.model, args.max_seq_length)
+    model_name, family = _selected_base(args.model, adapter)
+    model, _ = _load_training_base(model_name, family, args.max_seq_length)
     if adapter:
         _load_adapter(model, adapter)
     FastTTSModel.for_inference(model)
@@ -478,6 +531,22 @@ def synthesize(args: argparse.Namespace) -> None:
         text = _pronunciation_overrides(args.text, args.pronunciation)
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
+    _, family = _selected_base(args.model, args.adapter)
+    if family == "qwen3_tts":
+        from .qwen_tts import write_qwen_speech
+
+        if args.speaker:
+            raise SystemExit("Qwen3-TTS Base uses a reference WAV for the voice.")
+        reference, transcript = args.reference, args.reference_text
+        if not reference and args.adapter:
+            reference, transcript = _saved_qwen_reference(args.adapter)
+        if not reference:
+            raise SystemExit("Choose a reference WAV for Qwen3-TTS Base.")
+        model = _load_for_inference(args, args.adapter)
+        write_qwen_speech(model, text, Path(args.output).expanduser(), reference=reference,
+                          reference_text=transcript, max_tokens=args.max_tokens,
+                          longer_phrases=args.longer_phrases)
+        return
     voice_tokens = None
     if args.adapter and not args.reference and not args.speaker:
         voice_path = Path(args.adapter).expanduser() / SPEAKER_TOKEN_FILE
@@ -513,12 +582,18 @@ def evaluate(args: argparse.Namespace) -> None:
             "text": row["text"], "reference": row["audio"], "voice_prompt": reference["audio"],
             "adapted": f"{i:04d}_{slug}_adapted.wav", "zero_shot": f"{i:04d}_{slug}_zero_shot.wav",
         })
+    model_name, family = _selected_base(args.model, args.adapter)
+    writer = _write_speech
+    if family == "qwen3_tts":
+        from .qwen_tts import write_qwen_speech
+
+        writer = write_qwen_speech
+    inference = argparse.Namespace(model=model_name, max_seq_length=args.max_seq_length)
     for name, adapter in (("adapted", args.adapter), ("zero_shot", None)):
-        model = _load_for_inference(args, adapter)
+        model = _load_for_inference(inference, adapter)
         for index, row in enumerate(comparisons, 1):
             print(f"Evaluating clip {index}/{len(comparisons)}: {name}", flush=True)
-            _write_speech(model, row["text"], out / row[name],
-                          reference=reference["audio"], reference_text=reference["text"])
+            writer(model, row["text"], out / row[name], reference=reference["audio"], reference_text=reference["text"])
         del model
     with (out / "comparisons.csv").open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=list(comparisons[0]))
@@ -547,15 +622,16 @@ def main() -> None:
     r.add_argument("--whisper-model", default=WHISPER_MODEL_ID)
     r.add_argument("--language")
     r.set_defaults(func=transcribe_reference)
-    t = sub.add_parser("train", help="Fine-tune Spark-TTS with MLX LoRA")
+    t = sub.add_parser("train", help="Fine-tune Spark-TTS or Qwen3-TTS with MLX LoRA")
     t.add_argument("manifest"); t.add_argument("output")
-    t.add_argument("--model", default=MODEL_ID); t.add_argument("--rank", type=int, default=16)
+    t.add_argument("--model", help="Base model ID or local folder (default: Spark-TTS, or the resumed adapter’s base)")
+    t.add_argument("--rank", type=int, default=16)
     t.add_argument("--batch-size", type=int, default=1); t.add_argument("--learning-rate", type=float, default=2e-4)
     t.add_argument("--gradient-accumulation", type=int, default=4); t.add_argument("--steps", type=int, default=500)
     t.add_argument("--max-seq-length", type=int, default=1024)
     t.add_argument("--resume"); t.set_defaults(func=train)
     s = sub.add_parser("speak", help="Generate speech with a local model and optional adapter")
-    s.add_argument("text"); s.add_argument("output"); s.add_argument("--model", default=MODEL_ID)
+    s.add_argument("text"); s.add_argument("output"); s.add_argument("--model", help="Override the base model")
     s.add_argument("--adapter"); s.add_argument("--reference", help="Reference WAV for voice cloning")
     s.add_argument("--reference-text", help="Transcript of the reference WAV")
     s.add_argument("--pronunciation", action="append", default=[], metavar="TERM=SPOKEN",
@@ -565,7 +641,8 @@ def main() -> None:
     s.add_argument("--max-seq-length", type=int, default=1024); s.set_defaults(func=synthesize)
     e = sub.add_parser("evaluate", help="Compare adapted and base zero-shot speech on held-out text")
     e.add_argument("manifest"); e.add_argument("adapter"); e.add_argument("output")
-    e.add_argument("--model", default=MODEL_ID); e.add_argument("--max-seq-length", type=int, default=1024); e.set_defaults(func=evaluate)
+    e.add_argument("--model", help="Override the adapter’s base model")
+    e.add_argument("--max-seq-length", type=int, default=1024); e.set_defaults(func=evaluate)
     from .singing import add_command as add_singing
     from .weight_space import add_command as add_weight_space
 

@@ -1,6 +1,6 @@
 # voiceu
 
-A local CLI for preparing personal speech recordings, fine-tuning Spark-TTS 0.5B with MLX LoRA, synthesizing speech, and producing held-out comparisons.
+A local CLI for preparing personal speech recordings, fine-tuning Spark-TTS 0.5B or Qwen3-TTS 0.6B Base with MLX LoRA, synthesizing speech, and producing held-out comparisons.
 
 ## Run with Make
 
@@ -22,6 +22,8 @@ Set `RUN` to a new directory for a separate training run. The default output for
 
 Run `make ui` and open [Voiceu Studio](http://127.0.0.1:8765). In **Generate**, choose a voice, enter text, and click **Generate speech**. In **Train → Add recordings**, select an existing folder or enter a new folder name. Upload audio files or click **Record with microphone** to capture up to 30 seconds. Preview your take and click **Save to recordings**. Studio saves the audio under `VoiceRecordings/` and selects the folder. Click **Prepare clips** to segment and transcribe it before training. Progress stays visible in either tab.
 
+In **Train**, choose **Spark-TTS (0.5B)** or **Qwen3-TTS (0.6B Base)** under **Base model**. Enter a new run name and click **Train new adapter**. Resume and evaluation use the base model recorded with the selected adapter.
+
 - `VoiceRecordings/<name>/` contains the source recordings.
 - `data/<name>/` contains the prepared clips and transcript manifest.
 - `references/` contains uploaded reference WAVs and their transcripts.
@@ -34,7 +36,7 @@ The server listens only on this Mac and runs one job at a time. Voiceu uses cach
 
 The current mlx-tune project documents native MLX TTS fine-tuning for `mlx-community/Spark-TTS-0.5B-bf16`, including BiCodec at 16 kHz. Its Spark example uses LoRA rank 16, batch size 1, learning rate `2e-4`, and gradient accumulation 4. Spark-TTS's own repository provides inference code and says its training code is unreleased, so training here uses mlx-tune's independent MLX implementation. The model is 0.5B parameters, but 16 GB memory is shared by macOS and the GPU; close memory-heavy applications and start with short sequences and modest datasets.
 
-References: [mlx-tune TTS support](https://github.com/ARahim3/mlx-tune#tts-fine-tuning), [Spark-TTS example](https://github.com/ARahim3/mlx-tune/blob/main/examples/15_spark_tts_finetuning.py), [Spark-TTS repository](https://github.com/SparkAudio/Spark-TTS).
+Voiceu uses the MLX conversion of Qwen3-TTS 0.6B Base in bf16. Training applies LoRA to the talker and resamples the existing 16 kHz training clips to 24 kHz in memory. The first download is about 2.5 GB. [Qwen3-TTS Base MLX checkpoint](https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-0.6B-Base-bf16) · [mlx-tune Qwen3-TTS example](https://github.com/ARahim3/mlx-tune/blob/main/examples/20_qwen3_tts_finetuning.py)
 
 ## Install
 
@@ -48,7 +50,7 @@ python -m pip install --upgrade pip
 pip install -e .
 ```
 
-The first model use needs the model files to be present locally. mlx-whisper and Spark-TTS weights can be downloaded once, then inference and training run locally without API keys or external inference services. Keep model caches on disk; do not load Whisper and Spark-TTS simultaneously on a 16 GB machine.
+Voiceu downloads model weights on first use. Inference and training then run locally without API keys or external inference services. Keep the model caches on disk. On a 16 GB machine, load one model at a time.
 
 ## Prepare recordings
 
@@ -68,7 +70,14 @@ voiceu prepare ~/VoiceRecordings ./data --clip-seconds 8 --min-seconds 3 --langu
 voiceu train ./data/manifest.jsonl ./runs/voice-01 --steps 500
 ```
 
-Defaults: Spark-TTS 0.5B bf16, LoRA rank 16, batch size 1, learning rate `2e-4`, gradient accumulation 4, sequence length 1024, and 500 optimizer steps. Training and model decoding use MLX on Apple silicon. Training writes the final adapter and run metadata under the output directory. Press Ctrl-C to save an adapter checkpoint under `checkpoints/`; continue from its learned adapter weights with:
+To train Qwen3-TTS on the same prepared clips, select its checkpoint with `--model`.
+
+```sh
+voiceu train ./data/manifest.jsonl ./runs/voice-qwen --steps 200 \
+  --model mlx-community/Qwen3-TTS-12Hz-0.6B-Base-bf16
+```
+
+`make train` accepts the same checkpoint through `MODEL`. By default, training uses Spark-TTS 0.5B bf16, LoRA rank 16, batch size 1, learning rate `2e-4`, gradient accumulation 4, sequence length 1024, and 500 optimizer steps. Training and decoding use MLX on Apple silicon. Training saves the final adapter and run metadata in the output directory. Press Ctrl-C to save an adapter checkpoint under `checkpoints/`. Continue from its learned weights with:
 
 ```sh
 voiceu train ./data/manifest.jsonl ./runs/voice-01 --steps 500 --resume ./runs/voice-01/checkpoints/adapter-interrupted
@@ -88,7 +97,7 @@ voiceu evaluate ./data/manifest.jsonl ./runs/voice-01/final_adapter ./runs/voice
 
 In the **Generate** tab, open **Pronunciation and phrasing** to enter overrides such as `NASDAQ=naz-dak` or `FBI=eff bee eye`, one per line. These substitutions only affect the spoken text. By default, Voiceu sends `NASDAQ` as `Nasdaq`. Enable **Generate longer phrases together** to give the model more context across sentences. In the CLI, repeat `--pronunciation TERM=SPOKEN` for multiple terms and use `--longer-phrases` for longer chunks.
 
-New adapters save speaker tokens from a training clip. When you run `speak --adapter`, Spark uses those tokens to keep the same voice throughout the passage. You can attach a voice to an older adapter once, using a clean clip from that speaker:
+New Spark adapters save speaker tokens from a training clip. Qwen3-TTS adapters save the reference WAV and transcript. `speak --adapter` loads the adapter’s base model and saved voice reference. You can attach speaker tokens to an older Spark adapter using a clean clip from that speaker:
 
 ```sh
 voiceu bind-voice ./runs/voice-01/final_adapter ./voice-reference.wav
@@ -106,11 +115,21 @@ For offline use, set `HF_HUB_OFFLINE=1` after downloading the models. You can pa
 
 ## Make a short melody
 
-Open **Singing** in Studio and choose a trained adapter. In **Lyric phrases** mode, enter a line of lyrics, pick its note, and set its length in beats. Add another line to change pitch. **Load example** fills in the first two lines of “Twinkle, Twinkle, Little Star” at C4 and E4.
+Open **Singing** in Studio and choose a trained Spark-TTS adapter. In **Lyric phrases** mode, enter a line of lyrics, pick its note, and set its length in beats. Add another line to change pitch. **Load example** fills in the first two lines of “Twinkle, Twinkle, Little Star” at C4 and E4.
 
 **Render singing** synthesizes each whole line with the selected adapter, then stretches its vowels at the target pitch. Consonants and pauses carry through the phrase. Download the result as a WAV.
 
 Use **Individual notes** to write a note-by-note melody instead. The keyboard covers C3 through B4. Enter one syllable per note, insert rests, and preview the notes as tones. Use **Download MIDI** to take that score into a DAW.
+
+To put several notes inside a connected lyric line, render a melody score with the CLI. Each line specifies the lyric, the number of syllables in each word, and one MIDI note per syllable. Voiceu generates the entire line with Spark, uses the score’s lyrics to find word timings with local Whisper, and retunes the voiced regions with short transitions between pitches.
+
+```sh
+HF_HUB_OFFLINE=1 .venv/bin/voiceu sing output/mitra-v3-twinkle-c3.wav \
+  --adapter runs/mitra_v3/final_adapter \
+  --score-file examples/twinkle-mitra.json --transpose -12
+```
+
+Leave out `--transpose -12` to use the pitches in the score. The octave-down version keeps the pitches closer to Mitra v3’s speaking range.
 
 ## Run a pitch discovery experiment
 

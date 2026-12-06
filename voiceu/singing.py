@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from .weight_features import InvalidAudio, pitch_periods
+from .weight_features import InvalidAudio, measure, pitch_periods
 
 
 @dataclass(frozen=True)
@@ -96,19 +96,31 @@ def pitch_marks(wave, centers, source_periods):
 
 
 def overlap_add(wave, marks, centers, source_periods, target_period, size):
+    pulses = np.arange(0, size, target_period)
+    positions = marks[0] + (marks[-1] - marks[0]) * pulses / size
+    periods = np.full(len(pulses), target_period)
+    sustain, normalization = pitch_grains(wave, marks, centers, source_periods, size, pulses, positions, periods)
+    return sustain / np.maximum(normalization, 1e-6)
+
+
+def pitch_grains(wave, marks, centers, source_periods, size, pulses, positions, target_periods):
     sustain = np.zeros(size)
     normalization = np.zeros(size)
     source_indices = np.arange(len(wave))
-    for pulse in np.arange(0, size, target_period):
-        position = marks[0] + (marks[-1] - marks[0]) * pulse / size
-        source = marks[np.argmin(np.abs(marks - position))]
-        radius = max(target_period, np.interp(source, centers, source_periods))
+    for pulse, position, target_period in zip(pulses, positions, target_periods):
+        upper = min(np.searchsorted(marks, position), len(marks) - 1)
+        lower = max(0, upper - 1)
+        left, right = marks[lower], marks[upper]
+        fraction = np.clip((position - left) / max(1, right - left), 0, 1)
+        radius = max(target_period, np.interp(position, centers, source_periods))
         indices = np.arange(max(0, round(pulse - radius)), min(size, round(pulse + radius) + 1))
         offsets = indices - pulse
         window = 0.5 + 0.5 * np.cos(np.pi * np.clip(offsets / radius, -1, 1))
-        sustain[indices] += np.interp(source + offsets, source_indices, wave) * window
+        first = np.interp(left + offsets, source_indices, wave)
+        second = np.interp(right + offsets, source_indices, wave)
+        sustain[indices] += (first + fraction * (second - first)) * window
         normalization[indices] += window
-    return sustain / np.maximum(normalization, 1e-6)
+    return sustain, normalization
 
 
 def fade_edges(output, rate):
@@ -173,17 +185,31 @@ def add_command(subcommands):
     parser.add_argument("output", type=Path)
     parser.add_argument("--adapter", required=True, type=Path)
     parser.add_argument("--reference", type=Path)
-    parser.add_argument("--score-json", required=True, help="JSON containing tempo and timed phrases or notes")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--score-json", help="JSON containing a score")
+    source.add_argument("--score-file", type=Path, help="Read a JSON score from this file")
+    parser.add_argument("--transpose", type=int, help="Transpose a whole-line melody by this many semitones")
     parser.set_defaults(func=sing)
 
 
 def sing(args):
     import mlx.core as mx
 
-    from .cli import SPEAKER_TOKEN_FILE, _encode_speaker, _generate_segment, _load_for_inference, _validate_speaker_tokens
+    from .cli import (
+        SPEAKER_TOKEN_FILE, WHISPER_FILES, WHISPER_MODEL_ID, _encode_speaker, _generate_segment,
+        _load_for_inference, _model_path, _validate_speaker_tokens,
+    )
+    from .melody import finish_melody, fit_melody_line, read_melody
+    from .models import adapter_family
 
-    score = json.loads(args.score_json)
-    tempo, notes = read_score(score)
+    if adapter_family(args.adapter) != "spark":
+        raise SystemExit("Singing currently uses Spark-TTS adapters.")
+
+    score = json.loads(args.score_json if args.score_json is not None else args.score_file.read_text(encoding="utf-8"))
+    melody_mode = isinstance(score, dict) and "melody" in score
+    tempo, notes = read_melody(score, args.transpose) if melody_mode else read_score(score)
+    if args.transpose is not None and not melody_mode:
+        raise SystemExit("--transpose requires a whole-line melody score.")
     phrase_mode = "phrases" in score
     label, fitter = ("phrase", fit_phrase) if phrase_mode else ("note", fit_syllable)
     model = json.loads((args.adapter / "adapter_config.json").read_text(encoding="utf-8"))["model_name"]
@@ -195,6 +221,48 @@ def sing(args):
         if not file.is_file():
             raise SystemExit("Select a reference WAV for this adapter.")
         tokens = _validate_speaker_tokens(json.loads(file.read_text(encoding="utf-8")))
+    rate = spark.sample_rate
+    waves, syllables = [], {}
+    if melody_mode:
+        from .lyric_alignment import align_syllables
+
+        for index, line in enumerate(notes, 1):
+            key = (line.lyric, line.seed)
+            if key not in syllables:
+                print(f"Generating lyric line {index}/{len(notes)}", flush=True)
+                mx.random.seed(line.seed)
+                audio, _ = _generate_segment(spark, line.lyric, None, 600, tokens)
+                wave = np.asarray(audio, dtype=np.float32).reshape(-1)
+                _, _, syllables[key] = measure(wave, rate, line.lyric, pitch_only=True)
+        del spark
+        mx.clear_cache()
+        whisper = str(_model_path(WHISPER_MODEL_ID, WHISPER_FILES))
+        aligned = {}
+        elapsed = 0.0
+        for index, line in enumerate(notes, 1):
+            print(f"Singing phrase {index}/{len(notes)}", flush=True)
+            wave = syllables[line.lyric, line.seed]
+            key = (line.lyric, line.seed, line.syllables)
+            if key not in aligned:
+                try:
+                    aligned[key] = align_syllables(wave, rate, line.lyric, line.syllables, whisper)
+                except InvalidAudio as exc:
+                    raise SystemExit(f"Phrase {index} ({line.lyric}): {exc}") from exc
+            ends = elapsed + np.r_[0, np.cumsum(line.beats)] * (rate * 60 / tempo)
+            times = np.rint(ends).astype(int) - round(elapsed)
+            elapsed = ends[-1]
+            waves.append(fit_melody_line(wave, rate, aligned[key], times, line.pitches))
+    else:
+        waves = render_notes(notes, spark, tokens, tempo, phrase_mode, fitter, label)
+    song = np.concatenate(waves)
+    write_song(args.output, finish_melody(song, rate) if melody_mode else song, rate)
+
+
+def render_notes(notes, spark, tokens, tempo, phrase_mode, fitter, label):
+    import mlx.core as mx
+
+    from .cli import _generate_segment
+
     rate = spark.sample_rate
     waves, syllables = [], {}
     elapsed = 0.0
@@ -217,12 +285,15 @@ def sing(args):
             waves.append(fitter(syllables[lyric], rate, frequency, count))
         except InvalidAudio as exc:
             raise SystemExit(f"{label.capitalize()} {index} ({lyric}): {exc}") from exc
-    song = np.concatenate(waves)
+    return waves
+
+
+def write_song(output, song, rate):
     song *= min(1, 0.98 / max(np.max(np.abs(song)), 1e-6))
-    draft = args.output.with_suffix(".wav.part")
+    draft = output.with_suffix(".wav.part")
     try:
         sf.write(draft, song, rate, format="WAV")
-        draft.replace(args.output)
+        draft.replace(output)
     finally:
         draft.unlink(missing_ok=True)
-    print(f"Wrote {args.output}")
+    print(f"Wrote {output}")

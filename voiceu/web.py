@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from . import AUDIO_EXTENSIONS
+from .models import QWEN_REFERENCE_AUDIO, QWEN_REFERENCE_TEXT, SPARK_MODEL, TRAINING_MODELS, adapter_family
 
 
 MAX_UPLOAD_BYTES = 512 * 1024 * 1024
@@ -96,12 +97,22 @@ class Workspace:
         adapters = []
         for name in self.files(self.runs, "**/adapters.safetensors"):
             directory = Path(name).parent
-            if (inside(self.runs, directory) / "adapter_config.json").is_file():
-                adapters.append({
-                    "path": str(directory),
-                    "hasVoice": (self.runs / directory / "speaker_tokens.json").is_file(),
-                    "checkpoint": "checkpoints" in directory.parts,
-                })
+            path = inside(self.runs, directory)
+            if not (path / "adapter_config.json").is_file():
+                continue
+            try:
+                family = adapter_family(path)
+            except (OSError, ValueError):
+                continue
+            voice_files = (
+                (QWEN_REFERENCE_AUDIO, QWEN_REFERENCE_TEXT) if family == "qwen3_tts" else ("speaker_tokens.json",)
+            )
+            adapters.append({
+                "path": str(directory),
+                "family": family,
+                "hasVoice": all((path / file).is_file() for file in voice_files),
+                "checkpoint": "checkpoints" in directory.parts,
+            })
         transcripts = self.prepared_transcripts()
         experiments = []
         for file in self.files(self.output, "*/plan.json"):
@@ -114,6 +125,8 @@ class Workspace:
         experiments.reverse()
         return {
             "adapters": adapters,
+            "trainingModels": TRAINING_MODELS,
+            "defaultTrainingModel": SPARK_MODEL,
             "folders": {
                 str(folder.relative_to(self.recordings)): (
                     self.data / folder.name / "manifest.jsonl"
@@ -174,6 +187,8 @@ class Workspace:
         if request["action"] == "resume-weight-space":
             destination, plan = self.experiment(request.get("experiment"))
             adapter = inside(self.runs, plan["adapter"])
+            if adapter_family(adapter) != "spark":
+                raise ValueError("Weight Space requires a Spark-TTS adapter.")
             cases = plan["cases"]
             references = dict.fromkeys(Path(case["reference"]) for split in cases.values() for case in split)
             if any(not any(path.resolve().is_relative_to(root) for root in self.reference_roots.values())
@@ -192,6 +207,8 @@ class Workspace:
         else:
             if not selected or not ref_path:
                 raise ValueError("Choose an adapter and a discovery reference.")
+            if selected["family"] != "spark":
+                raise ValueError("Weight Space requires a Spark-TTS adapter.")
             adapter = inside(self.runs, selected["path"])
             refs = request.get("holdouts")
             known = {item["path"] for item in inventory["references"]}
@@ -295,8 +312,8 @@ class Workspace:
         if action == "sing":
             from .singing import read_score
 
-            if not selected:
-                raise ValueError("Choose a trained adapter for singing.")
+            if not selected or selected["family"] != "spark":
+                raise ValueError("Choose a Spark-TTS adapter for singing.")
             if not selected["hasVoice"] and not ref_path:
                 raise ValueError("Choose a reference WAV for this adapter.")
             score = request.get("score")
@@ -310,7 +327,7 @@ class Workspace:
             if not isinstance(text, str) or not text.strip() or len(text) > 12000:
                 raise ValueError("Enter between 1 and 12,000 characters of text.")
             if selected and not selected["hasVoice"] and not reference:
-                raise ValueError("This adapter needs a reference WAV. Choose one or save it with Bind voice.")
+                raise ValueError("Choose a reference WAV for this adapter.")
             reference_text = request.get("referenceText", "")
             if not isinstance(reference_text, str) or len(reference_text) > 2000:
                 raise ValueError("Keep the reference transcript under 2,000 characters.")
@@ -334,8 +351,8 @@ class Workspace:
             self.output.mkdir(exist_ok=True)
             args = ["speak", *adapter_args, *ref_args, *speech_args, "--", text, str(inside(self.output, output))]
         elif action == "bind-voice":
-            if not (selected and reference):
-                raise ValueError("Choose an adapter and a reference WAV.")
+            if not (selected and selected["family"] == "spark" and reference):
+                raise ValueError("Choose a Spark-TTS adapter and a reference WAV.")
             args = ["bind-voice", str(inside(self.runs, adapter)), str(ref_path)]
         elif action in ("prepare", "train", "resume", "evaluate"):
             folder = request.get("folder")
@@ -366,6 +383,11 @@ class Workspace:
                         if not selected:
                             raise ValueError("Choose a checkpoint or saved adapter to resume from.")
                         args.extend(["--resume", str(inside(self.runs, adapter))])
+                    else:
+                        model = request.get("model", SPARK_MODEL)
+                        if not isinstance(model, str) or model not in TRAINING_MODELS:
+                            raise ValueError("Choose a training base model.")
+                        args.extend(["--model", model])
                     if run.exists():
                         raise ValueError("Choose a new run name. Existing adapters stay available in the picker.")
         else:

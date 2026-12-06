@@ -157,6 +157,7 @@
             </div>
           </details>
           <div><button class="job-action" data-action="prepare" type="button">Prepare clips</button></div>
+          <label><span id="training-model-label">Base model</span><select id="training-model" aria-labelledby="training-model-label"></select></label>
           <div class="grid">
             <label>New run name<input id="run" placeholder="e.g. mitra-v3" maxlength="80"></label>
             <label>Optimizer steps<input id="steps" type="number" min="1" value="200"></label>
@@ -170,7 +171,7 @@
                 <button class="job-action" data-action="resume" type="button">Resume training</button>
                 <button class="job-action" data-action="evaluate" type="button">Evaluate</button>
               </div>
-              <p class="hint">Resume uses the new run name above. Evaluation needs held-out clips.</p>
+              <p class="hint">Resume uses the adapter’s base model and the new run name above. Evaluation needs held-out clips.</p>
             </div>
           </details>
         </form>
@@ -366,13 +367,14 @@
   function voiceHint() {
     const item = inventory.adapters.find(adapter => adapter.path === el('adapter').value);
     const needsReference = item && !item.hasVoice;
+    const canBind = item && item.family !== 'qwen3_tts';
     el('voice-hint').hidden = !needsReference;
-    el('voice-hint').textContent = needsReference ? 'Choose a reference WAV for this older adapter.' : '';
+    el('voice-hint').textContent = needsReference ? 'Choose a reference WAV for this adapter.' : '';
     el('folder-hint').textContent = inventory.folders[el('folder').value]
       ? 'Clips are ready. Review the transcripts before training.' : 'Prepare clips before training.';
-    el('bind').hidden = !item;
+    el('bind').hidden = !canBind;
     el('reference-transcript').hidden = !el('reference').value;
-    el('bind').disabled = active || submitting || uploading || Boolean(microphone) || !item || !el('reference').value;
+    el('bind').disabled = active || submitting || uploading || Boolean(microphone) || !canBind || !el('reference').value;
   }
 
   function showReferenceIfNeeded() {
@@ -487,21 +489,26 @@
 
   async function refresh() {
     inventory = await request('/api/inventory');
-    const models = inventory.adapters.map(item => [item.path, item.path]);
+    const adapterLabel = (item, label) => item.family === 'qwen3_tts' ? label + ' · Qwen3-TTS' : label;
+    const models = inventory.adapters.map(item => [item.path, adapterLabel(item, item.path)]);
+    const sparkAdapters = inventory.adapters.filter(item => item.family !== 'qwen3_tts');
     const voices = inventory.adapters.filter(item => !item.checkpoint && !(
       item.path.endsWith('/adapters') &&
       models.some(([path]) => path === item.path.replace(/\/adapters$/, '/final_adapter'))
-    )).map(item => [item.path, item.path.replace(/\/(?:final_adapter|adapters)$/, '')]);
+    )).map(item => [item.path, adapterLabel(item, item.path.replace(/\/(?:final_adapter|adapters)$/, ''))]);
     const preferred = voices.find(([path]) => path === 'mitra/final_adapter') || voices[0];
     const firstLoad = !el('adapter').options.length;
     select('adapter', [...voices, ['', 'Spark-TTS base model']], preferred?.[0] || '');
     select('training-adapter', [['', 'Choose an adapter'], ...models], '');
+    const trainingModels = Object.entries(inventory.trainingModels || {});
+    select('training-model', trainingModels, inventory.defaultTrainingModel);
+    el('training-model').closest('label').hidden = !trainingModels.length;
     select('folder', Object.keys(inventory.folders).map(folder => [folder, folder]), 'Mitra');
     if (!el('folder').options.length) el('upload-options').open = true;
     select('reference', [['', 'Use default voice'], ...inventory.references.map(item => [item.path, item.label])], '');
-    select('weight-adapter', [['', 'Choose an adapter'], ...models], '');
+    select('weight-adapter', [['', 'Choose an adapter'], ...sparkAdapters.map(item => [item.path, item.path])], '');
     const refs = inventory.references.map(item => [item.path, item.label]);
-    singing.setVoices(inventory.adapters, inventory.references);
+    singing.setVoices(sparkAdapters, inventory.references);
     for (const id of ['weight-reference', 'weight-holdout', 'weight-holdout-extra']) {
       select(id, [['', id.endsWith('extra') ? 'None' : 'Choose a reference'], ...refs], '');
     }
@@ -810,6 +817,7 @@
           referenceText: action === 'speak' && el('reference').value ? el('reference-text').value : '',
           pronunciation: action === 'speak' ? el('pronunciation').value : '',
           longerPhrases: action === 'speak' && el('longer-phrases').checked,
+          model: action === 'train' ? el('training-model').value : undefined,
           folder: el('folder').value, run: el('run').value.trim(), steps: el('steps').valueAsNumber, ...fields,
         }),
       });

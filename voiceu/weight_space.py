@@ -17,6 +17,7 @@ from .cli import (
     SPARK_FILES, WHISPER_FILES, WHISPER_MODEL_ID, _generate_segment, _load_for_inference,
     _model_path, _transcribe, _validate_speaker_tokens,
 )
+from .models import adapter_family, model_family
 from .weight_analysis import fit, trial_plan, validate
 from .weight_features import SCALES, InvalidAudio, measure, words
 from .weight_model import Adapter, coordinates, inventory
@@ -71,6 +72,8 @@ def save_json(path, data):
 
 def checkpoint(args):
     path = args.adapter.expanduser().resolve()
+    if adapter_family(path) != "spark" or (args.model and model_family(args.model) != "spark"):
+        raise SystemExit("Weight Space currently uses Spark-TTS adapters.")
     config = load_json(path / "adapter_config.json")
     model = _model_path(args.model or config["model_name"], SPARK_FILES)
     modules = inventory(path / "adapters.safetensors")

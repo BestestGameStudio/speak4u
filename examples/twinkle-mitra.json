@@ -1,0 +1,86 @@
+{
+  "tempo": 110,
+  "transpose": 0,
+  "melody": [
+    {
+      "lyric": "Twinkle twinkle little star",
+      "syllables": [2, 2, 2, 1],
+      "notes": [
+        {"pitch": 60, "beats": 1},
+        {"pitch": 60, "beats": 1},
+        {"pitch": 67, "beats": 1},
+        {"pitch": 67, "beats": 1},
+        {"pitch": 69, "beats": 1},
+        {"pitch": 69, "beats": 1},
+        {"pitch": 67, "beats": 2}
+      ]
+    },
+    {
+      "lyric": "How I wonder what you are",
+      "syllables": [1, 1, 2, 1, 1, 1],
+      "notes": [
+        {"pitch": 65, "beats": 1},
+        {"pitch": 65, "beats": 1},
+        {"pitch": 64, "beats": 1},
+        {"pitch": 64, "beats": 1},
+        {"pitch": 62, "beats": 1},
+        {"pitch": 62, "beats": 1},
+        {"pitch": 60, "beats": 2}
+      ]
+    },
+    {
+      "lyric": "Up above the world so high",
+      "seed": 73,
+      "syllables": [1, 2, 1, 1, 1, 1],
+      "notes": [
+        {"pitch": 67, "beats": 1},
+        {"pitch": 67, "beats": 1},
+        {"pitch": 65, "beats": 1},
+        {"pitch": 65, "beats": 1},
+        {"pitch": 64, "beats": 1},
+        {"pitch": 64, "beats": 1},
+        {"pitch": 62, "beats": 2}
+      ]
+    },
+    {
+      "lyric": "Like a diamond in the sky",
+      "seed": 73,
+      "syllables": [1, 1, 2, 1, 1, 1],
+      "notes": [
+        {"pitch": 67, "beats": 1},
+        {"pitch": 67, "beats": 1},
+        {"pitch": 65, "beats": 1},
+        {"pitch": 65, "beats": 1},
+        {"pitch": 64, "beats": 1},
+        {"pitch": 64, "beats": 1},
+        {"pitch": 62, "beats": 2}
+      ]
+    },
+    {
+      "lyric": "Twinkle twinkle little star",
+      "syllables": [2, 2, 2, 1],
+      "notes": [
+        {"pitch": 60, "beats": 1},
+        {"pitch": 60, "beats": 1},
+        {"pitch": 67, "beats": 1},
+        {"pitch": 67, "beats": 1},
+        {"pitch": 69, "beats": 1},
+        {"pitch": 69, "beats": 1},
+        {"pitch": 67, "beats": 2}
+      ]
+    },
+    {
+      "lyric": "How I wonder what you are",
+      "syllables": [1, 1, 2, 1, 1, 1],
+      "notes": [
+        {"pitch": 65, "beats": 1},
+        {"pitch": 65, "beats": 1},
+        {"pitch": 64, "beats": 1},
+        {"pitch": 64, "beats": 1},
+        {"pitch": 62, "beats": 1},
+        {"pitch": 62, "beats": 1},
+        {"pitch": 60, "beats": 2}
+      ]
+    }
+  ]
+}
