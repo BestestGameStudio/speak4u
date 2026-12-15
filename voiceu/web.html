@@ -14,7 +14,7 @@
   h1 { font-size: clamp(30px, 5vw, 48px); line-height: 1.1; letter-spacing: -.045em; }
   h2, summary { font-size: 18px; font-weight: 650; }
   .hint { color: var(--muted); font-size: 13px; }
-  .tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line); margin-bottom: 18px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid var(--line); margin-bottom: 18px; }
   .tabs button { border: 0; border-radius: 8px 8px 0 0; border-bottom: 2px solid transparent; color: var(--muted); padding: 10px 18px; }
   .tabs button[aria-selected=true] { border-color: var(--accent); color: var(--text); background: var(--panel); font-weight: 700; }
   .layout { display: grid; gap: 16px; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); align-items: start; }
@@ -80,6 +80,7 @@
   </header>
   <div class="tabs" role="tablist" aria-label="Studio tools">
     <button id="generate-tab" type="button" role="tab" aria-selected="true" aria-controls="generate-panel">Generate</button>
+    <button id="listen-tab" type="button" role="tab" aria-selected="false" aria-controls="listen-panel" tabindex="-1">Listen</button>
     <button id="train-tab" type="button" role="tab" aria-selected="false" aria-controls="train-panel" tabindex="-1">Train</button>
     <button id="weight-tab" type="button" role="tab" aria-selected="false" aria-controls="weight-panel" tabindex="-1">Weight Space</button>
     <button id="sing-tab" type="button" role="tab" aria-selected="false" aria-controls="sing-panel" tabindex="-1">Singing</button>
@@ -141,6 +142,52 @@
         </div>
       </details>
       </div>
+      <section id="listen-panel" role="tabpanel" aria-labelledby="listen-tab" class="stack" hidden>
+        <h2>Read aloud</h2>
+        <label>PDF or EPUB<input id="book" type="file" accept=".pdf,.epub"></label>
+        <div class="stack" id="book-options" hidden>
+          <label>Voice<select id="book-voice"></select></label>
+          <div class="grid">
+            <label>From<select id="book-from"></select></label>
+            <label>Through<select id="book-to"></select></label>
+          </div>
+          <div class="row">
+            <button type="button" id="book-start" class="primary job-action">Read aloud</button>
+            <button type="button" id="book-all">Select whole book</button>
+          </div>
+          <div class="grid">
+            <label>Export selected range<select id="book-format">
+              <option value="one">One MP3</option>
+              <option value="split">MP3 per chapter or page</option>
+            </select></label>
+            <label>Narration workers<select id="book-workers">
+              <option value="1">1 · Lower memory</option>
+              <option value="2">2 · Parallel</option>
+            </select></label>
+          </div>
+          <div class="row">
+            <button type="button" id="book-save" class="job-action">Save MP3</button>
+            <span class="hint">Two workers load two copies of the voice model.</span>
+          </div>
+        </div>
+        <p class="hint" role="status" id="book-status">Select a book with readable text. Audio stays on this Mac.</p>
+        <div id="book-files" class="stack hint" style="overflow-wrap:anywhere"></div>
+        <div class="stack" id="book-player" hidden>
+          <div class="row between">
+            <div id="book-position"></div>
+            <label class="row">Speed
+              <select id="book-speed" style="width:auto" aria-label="Playback speed"></select>
+            </label>
+          </div>
+          <input id="book-seek" type="range" aria-label="Playback position" min="0" value="0" step="0.01" style="accent-color:var(--accent)">
+          <div class="row">
+            <button id="book-back" type="button" aria-label="Back 10 seconds">−10 s</button>
+            <button id="book-play" type="button" class="primary">Play</button>
+            <button id="book-next" type="button" aria-label="Forward 10 seconds">+10 s</button>
+            <span class="hint" id="book-buffer"></span>
+          </div>
+        </div>
+      </section>
       <section id="train-panel" role="tabpanel" aria-labelledby="train-tab" hidden>
         <form id="train-form">
           <label>Recordings folder<select id="folder"></select></label>
@@ -309,11 +356,12 @@
     </div>
   </div>
 </template>
+<script src="/listen.js"></script>
 <script src="/singing-editor.js"></script>
 <script>
   const el = id => document.getElementById(id);
   const audioUrl = file => '/audio?' + new URLSearchParams({file});
-  const labels = {speak: 'Generation', sing: 'Singing render', prepare: 'Preparation', train: 'Training', resume: 'Resumed training', evaluate: 'Evaluation', 'bind-voice': 'Voice binding', 'transcribe-reference': 'Reference transcription', 'weight-space': 'Pitch experiment', 'resume-weight-space': 'Pitch experiment'};
+  const labels = {listen: 'Narration', speak: 'Generation', sing: 'Singing render', prepare: 'Preparation', train: 'Training', resume: 'Resumed training', evaluate: 'Evaluation', 'bind-voice': 'Voice binding', 'transcribe-reference': 'Reference transcription', 'weight-space': 'Pitch experiment', 'resume-weight-space': 'Pitch experiment'};
   let inventory = {adapters: [], folders: {}, references: [], outputs: []};
   let lastJob = '';
   let submitting = false;
@@ -324,6 +372,7 @@
   let experimentRequest = 0;
   const recorders = [];
 
+  const updateListener = createListener(el, request, start);
   const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
   function showTab(tab) {
     if (microphone && microphone.panel !== tab.getAttribute('aria-controls')) microphone.stop();
@@ -504,6 +553,10 @@
     const preferred = voices.find(([path]) => path === 'mitra/final_adapter') || voices[0];
     const firstLoad = !el('adapter').options.length;
     select('adapter', [...voices, ['', 'Spark-TTS base model']], preferred?.[0] || '');
+    el('book-workers').disabled = !inventory.parallelNarration;
+    if (!inventory.parallelNarration) el('book-workers').options[0].text = 'Restart Studio for parallel export';
+    const saved = new Set(inventory.adapters.filter(item => item.hasVoice).map(item => item.path));
+    select('book-voice', voices.filter(([path]) => saved.has(path)), 'mitra_v3/final_adapter');
     select('training-adapter', [['', 'Choose an adapter'], ...models], '');
     const trainingModels = Object.entries(inventory.trainingModels || {});
     select('training-model', trainingModels, inventory.defaultTrainingModel);
@@ -768,6 +821,7 @@
   async function poll() {
     const job = await request('/api/job');
     if (!job) return;
+    updateListener(job);
     active = job.status === 'running' || job.status === 'stopping';
     updateButtons();
     el('stop').disabled = job.status !== 'running';
@@ -809,7 +863,7 @@
     }
   }
 
-  async function start(action, fields = {}) {
+  async function start(action, fields = {}, onStarted) {
     error('');
     submitting = true;
     updateButtons();
@@ -817,7 +871,7 @@
       const audioAction = action === 'speak' || action === 'bind-voice';
       const trainingAction = action === 'resume' || action === 'evaluate';
       const adapter = audioAction ? el('adapter').value : trainingAction ? el('training-adapter').value : '';
-      await request('/api/jobs', {
+      const job = await request('/api/jobs', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
           action, text: audioAction ? el('text').value : '',
@@ -829,6 +883,7 @@
           folder: el('folder').value, run: el('run').value.trim(), steps: el('steps').valueAsNumber, ...fields,
         }),
       });
+      onStarted?.(job);
       await poll();
     } catch (err) { error(err.message); }
     finally { submitting = false; updateButtons(); }

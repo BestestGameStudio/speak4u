@@ -551,7 +551,13 @@ def _write_speech(spark, text, output, *, reference=None, reference_text=None, s
     print(f"Wrote {output}")
 
 
-def synthesize(args: argparse.Namespace) -> None:
+def narrate(args):
+    from .narration import render
+
+    render(args, _load_for_inference, synthesize, _selected_base(None, args.adapter))
+
+
+def synthesize(args: argparse.Namespace, model=None) -> None:
     if args.reference_text and not args.reference:
         raise SystemExit("--reference-text needs a matching --reference WAV.")
     try:
@@ -569,7 +575,7 @@ def synthesize(args: argparse.Namespace) -> None:
             reference, transcript = _saved_qwen_reference(args.adapter)
         if not reference:
             raise SystemExit("Choose a reference WAV for Qwen3-TTS Base.")
-        model = _load_for_inference(args, args.adapter)
+        model = model if model is not None else _load_for_inference(args, args.adapter)
         write_qwen_speech(model, text, Path(args.output).expanduser(), reference=reference,
                           reference_text=transcript, max_tokens=args.max_tokens,
                           longer_phrases=args.longer_phrases)
@@ -583,7 +589,7 @@ def synthesize(args: argparse.Namespace) -> None:
                 "voiceu bind-voice ADAPTER_DIR REFERENCE.wav once."
             )
         voice_tokens = _validate_speaker_tokens(json.loads(voice_path.read_text(encoding="utf-8")))
-    model = _load_for_inference(args, args.adapter)
+    model = model if model is not None else _load_for_inference(args, args.adapter)
     _write_speech(model, text, Path(args.output).expanduser(),
                   reference=args.reference, reference_text=args.reference_text,
                   speaker=args.speaker, max_tokens=args.max_tokens, voice_tokens=voice_tokens,
@@ -667,6 +673,15 @@ def main() -> None:
     s.add_argument("--longer-phrases", action="store_true", help="Generate longer phrases together for more context")
     s.add_argument("--speaker", choices=["male", "female"]); s.add_argument("--max-tokens", type=int, default=1250)
     s.add_argument("--max-seq-length", type=int, default=1024); s.set_defaults(func=synthesize)
+    n = sub.add_parser("narrate", help="Render a Studio reading plan to numbered WAV files")
+    n.add_argument("plan")
+    n.add_argument("--cache", required=True)
+    n.add_argument("--export", type=Path)
+    n.add_argument("--split", action="store_true")
+    n.add_argument("--workers", type=int, choices=(1, 2), default=1)
+    n.add_argument("--adapter", required=True)
+    n.set_defaults(func=narrate, model=None, max_seq_length=1024, max_tokens=1250,
+                   reference=None, reference_text=None, speaker=None, pronunciation=[], longer_phrases=True)
     e = sub.add_parser("evaluate", help="Compare adapted and base zero-shot speech on held-out text")
     e.add_argument("manifest"); e.add_argument("adapter"); e.add_argument("output")
     e.add_argument("--model", help="Override the adapter’s base model")

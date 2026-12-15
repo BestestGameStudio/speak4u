@@ -12,6 +12,8 @@ dependencies = [
     "mlx-audio==0.6.5",
     "mlx-whisper",
     "soundfile",
+    "pypdf>=6",
+    "beautifulsoup4>=4.12",
     "numpy",
     "scipy",
     "safetensors",
@@ -24,4 +26,4 @@ voiceu = "voiceu.cli:main"
 packages = ["voiceu"]
 
 [tool.setuptools.package-data]
-voiceu = ["web.html", "recorder-worklet.js", "singing-editor.js"]
+voiceu = ["web.html", "recorder-worklet.js", "singing-editor.js", "listen.js"]

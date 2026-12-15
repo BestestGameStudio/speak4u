@@ -32,6 +32,18 @@ In **Train**, choose **Spark-TTS (0.5B)** or **Qwen3-TTS (0.6B Base)** under **B
 
 The server listens only on this Mac and runs one job at a time. Voiceu uses cached model weights when available and downloads missing files automatically. The **Stop** button interrupts a job and lets training save a checkpoint once LoRA is initialized. Use `make ui PORT=8766` if you need a different port.
 
+## Listen to a book
+
+Run `make ui`, open [Voiceu Studio](http://127.0.0.1:8765), and select **Listen**. Choose a text PDF or unprotected EPUB, a saved voice (Mitra v3 by default when available), and an inclusive **From** and **Through** range. Press **Read aloud**. Select the same start and end for one page or chapter. PDF numbers count from the first physical page. EPUB sections follow reading order and use headings when available. Scans need OCR first.
+
+Spark narration plans pauses across each paragraph, expands typographic ligatures and joins likely sentence continuations across consecutive selected PDF pages. A sentence spanning pages plays under its starting page. Separate page exports preserve the original page boundaries. EPUB chapters stay separate. For PDFs with missing character mappings, use a corrected copy.
+
+The first passage plays when ready. If the browser blocks playback, press **Play**. Pause leaves generation running. The timeline and ±10 second buttons cover the audio generated so far, including earlier passages. If playback catches up, it waits for more audio. **Stop** cancels generation. Reloading the tab loses playback position.
+
+Studio reuses matching passages for the same voice while the server stays open. Each new selection replaces the active reading. Studio keeps up to 512 MiB of older audio after each completed reading, in addition to the active audio. Exiting normally clears temporary audio and text.
+
+Use **Select whole book** or choose a range, then **Save MP3** to create a permanent audiobook in `output/audiobooks/`. Choose **One MP3** or **MP3 per chapter or page**. Empty pages are skipped. Individual tracks are saved as each section finishes. A combined file is saved after the entire selection finishes. Leave Studio running and allow space for temporary WAV audio as well as the MP3s. Export streams finished passages to ffmpeg with libmp3lame while subsequent passages are generated. **Narration workers** controls synthesis for MP3 exports only. One worker uses less memory. Two workers generate distinct passages concurrently with separate model copies and preserve playback order. Both use the same GPU, so speed depends on the model and workload.
+
 ## Compatibility
 
 The current mlx-tune project documents native MLX TTS fine-tuning for `mlx-community/Spark-TTS-0.5B-bf16`, including BiCodec at 16 kHz. Its Spark example uses LoRA rank 16, batch size 1, learning rate `2e-4`, and gradient accumulation 4. Spark-TTS's own repository provides inference code and says its training code is unreleased, so training here uses mlx-tune's independent MLX implementation. The model is 0.5B parameters, but 16 GB memory is shared by macOS and the GPU; close memory-heavy applications and start with short sequences and modest datasets.

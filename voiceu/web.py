@@ -9,10 +9,11 @@ from pathlib import Path
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from threading import Lock, Thread
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
@@ -59,6 +60,9 @@ class Workspace:
         self.lock = Lock()
         self.process = None
         self.job = None
+        self.reading_cache = None
+        self.reading = None
+        self.reading_job = None
 
     @staticmethod
     def files(root, pattern):
@@ -131,6 +135,7 @@ class Workspace:
         experiments.reverse()
         return {
             "adapters": adapters,
+            "parallelNarration": True,
             "trainingModels": TRAINING_MODELS,
             "defaultTrainingModel": SPARK_MODEL,
             "folders": {
@@ -315,6 +320,41 @@ class Workspace:
         output = None
         if action in ("weight-space", "resume-weight-space"):
             return self.weight_command(request, inventory, selected, ref_path, stamp)
+        if action == "listen":
+            if not selected or not selected["hasVoice"]:
+                raise ValueError("Choose an adapter with a saved voice.")
+            sections = request.get("sections")
+            if (not isinstance(sections, list) or len(sections) > 10000
+                    or not all(isinstance(t, str) for t in sections)
+                    or not any(t.strip() for t in sections)):
+                raise ValueError("Choose pages or chapters with readable text.")
+            titles = request.get("titles")
+            book = request.get("book")
+            mode = request.get("export")
+            if (not isinstance(titles, list) or len(titles) != len(sections)
+                    or not all(isinstance(t, str) and len(t) <= 256 for t in titles)
+                    or not isinstance(book, str) or len(book) > 512 or mode not in (None, "one", "split")):
+                raise ValueError("Invalid book or export settings.")
+            options = []
+            if mode:
+                if not shutil.which("ffmpeg"):
+                    raise ValueError("Install ffmpeg to export MP3 files.")
+                name = re.sub(r"[^\w .-]", "_", book)[:60].strip(" .") or "Book"
+                output = f"audiobooks/{name}-{stamp}"
+                workers = request.get("workers", 1)
+                if type(workers) is not int or workers not in (1, 2):
+                    raise ValueError("Choose one or two export workers.")
+                options = ["--export", str(inside(self.output, output)), "--workers", str(workers)]
+                if mode == "split":
+                    options.append("--split")
+            if self.reading_cache is None:
+                self.reading_cache = TemporaryDirectory(prefix="voiceu-audio-")
+            if self.reading:
+                self.reading.cleanup()
+            self.reading = TemporaryDirectory(prefix="voiceu-reading-")
+            plan = Path(self.reading.name) / "sections.json"
+            plan.write_text(json.dumps(dict(sections=sections, titles=titles, book=book)), encoding="utf-8")
+            return ["narrate", str(plan), "--cache", self.reading_cache.name, *adapter_args, *options], output
         if action == "sing":
             from .singing import read_score
 
@@ -422,6 +462,9 @@ class Workspace:
                 "id": uuid4().hex, "action": request["action"], "status": "running",
                 "progress": None, "log": deque(maxlen=100), "output": output,
             }
+            if request["action"] == "listen":
+                self.job["clips"] = []
+                self.reading_job = self.job
             Thread(target=self.read_job, args=(process,), daemon=True).start()
 
     def read_job(self, process):
@@ -432,6 +475,13 @@ class Workspace:
                     continue
                 with self.lock:
                     self.job["log"].append(line[-1200:])
+                    if self.job["action"] == "listen":
+                        match = re.fullmatch(r"Passage (\d+)/(\d+) (\d+) ([0-9.]+)", line)
+                        if match:
+                            done, total, section, duration = match.groups()
+                            self.job["clips"].append([int(section), float(duration)])
+                            self.job["progress"] = [int(done), int(total)]
+                        continue
                     if self.job["action"] == "evaluate" and not line.startswith("Evaluating clip "):
                         continue
                     match = re.search(
@@ -450,7 +500,10 @@ class Workspace:
         with self.lock:
             if self.job is None:
                 return None
-            return {**self.job, "log": list(self.job["log"])}
+            result = {**self.job, "log": list(self.job["log"])}
+            if result["action"] == "listen" and result["output"] and self.process is None:
+                result["files"] = self.files(inside(self.output, result["output"]), "*.mp3")
+            return result
 
     def stop(self):
         with self.lock:
@@ -505,7 +558,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
             remaining = end - start + 1
             self.send_response(206 if requested else 200)
-            self.send_header("Content-Type", "audio/wav")
+            self.send_header("Content-Type", "audio/mpeg" if path.suffix == ".mp3" else "audio/wav")
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Length", str(remaining))
             if requested:
@@ -528,6 +581,8 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(200, Path(__file__).with_name("web.html").read_bytes(), "text/html; charset=utf-8")
         elif target.path == "/recorder-worklet.js":
             self.respond(200, Path(__file__).with_name("recorder-worklet.js").read_bytes(), "text/javascript; charset=utf-8")
+        elif target.path == "/listen.js":
+            self.respond(200, Path(__file__).with_name("listen.js").read_bytes(), "text/javascript; charset=utf-8")
         elif target.path == "/singing-editor.js":
             self.respond(200, Path(__file__).with_name("singing-editor.js").read_bytes(), "text/javascript; charset=utf-8")
         elif target.path == "/api/inventory":
@@ -540,10 +595,25 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(self.workspace.experiment_results(name))
             except (ValueError, OSError, TypeError, KeyError):
                 self.json({"error": "The experiment could not be read."}, 404)
-        elif target.path == "/audio":
+        elif target.path == "/reading":
+            query = parse_qs(target.query)
+            index = query.get("clip", [""])[0]
+            with self.workspace.lock:
+                job = self.workspace.reading_job or {}
+                if (query.get("id") != [job.get("id")] or not re.fullmatch(r"[0-9]{1,8}", index)
+                        or int(index) >= len(job.get("clips", []))):
+                    self.send_error(404)
+                    return
+                path = Path(self.workspace.reading.name) / f"{index}.wav"
+            try:
+                self.send_audio(path)
+            except (BrokenPipeError, ConnectionResetError, FileNotFoundError):
+                return
+        elif target.path in ("/audio", "/mp3"):
             try:
                 path = inside(self.workspace.output, parse_qs(target.query).get("file", [""])[0])
-                if path.suffix.lower() != ".wav" or not path.is_file():
+                extension = ".mp3" if target.path == "/mp3" else ".wav"
+                if path.suffix.lower() != extension or not path.is_file():
                     raise ValueError
             except (ValueError, OSError):
                 self.send_error(404)
@@ -561,6 +631,21 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(403)
             return
         target = urlsplit(self.path)
+        if target.path == "/api/book":
+            from .books import MAX_BOOK, extract
+
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if not 0 < size <= MAX_BOOK:
+                    raise ValueError("Choose a book up to 100 MB.")
+                sections = extract(self.rfile.read(size))
+            except ValueError as exc:
+                self.json({"error": str(exc)}, 400)
+            except Exception:
+                self.json({"error": "Cannot read this file. Choose a valid, unprotected PDF or EPUB."}, 400)
+            else:
+                self.json(sections)
+            return
         if target.path in {"/api/recordings", "/api/reference-upload"}:
             if self.headers.get_content_type() != "application/octet-stream":
                 self.json({"error": "Send one audio file per upload."}, 415)
@@ -592,7 +677,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             size = int(self.headers.get("Content-Length", 0))
-            if not 0 < size <= 100_000:
+            if not 0 < size <= 20_000_000:
                 raise ValueError("Request is empty or too large.")
             request = json.loads(self.rfile.read(size))
             if not isinstance(request, dict):
@@ -604,7 +689,7 @@ class Handler(BaseHTTPRequestHandler):
         self.json(self.workspace.status(), 202)
 
     def log_message(self, format, *args):
-        if args[0].startswith(("GET /api/job ", "GET /api/inventory ")):
+        if args and isinstance(args[0], str) and args[0].startswith(("GET /api/job ", "GET /api/inventory ")):
             return
         super().log_message(format, *args)
 
