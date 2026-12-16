@@ -67,6 +67,23 @@
   li button { text-align: left; overflow-wrap: anywhere; }
   a { color: var(--accent); }
   .error { color: #ffc3b4; overflow-wrap: anywhere; }
+  .dub-upload { border: 1px dashed #617667; border-radius: 12px; padding: 24px; text-align: center; background: #141c18; }
+  .dub-segment { display:grid; grid-template-columns:88px minmax(0,1fr) auto; gap:6px; align-items:start; padding:12px 0; border-top:1px solid var(--line); min-width:0; }
+  .dub-segment > * { min-width:0; max-width:100%; }
+  .dub-segment textarea { grid-column:1/-1; grid-row:2; box-sizing:border-box; width:100%; min-height:70px; }
+  .dub-segment label select { box-sizing:border-box; max-width:100%; width:100%; }
+  .dub-segment button { padding-inline:6px; }
+  .dub-time-edit { display:grid; grid-template-columns:1fr 1fr; gap:5px; grid-column:1/-1; }
+  .dub-time-edit label { font-size:11px; }
+  .dub-time-actions { display:flex; gap:4px; grid-column:1/-1; width:100%; }
+  .dub-time-actions button { flex:1; white-space:nowrap; font-size:12px; }
+  .dub-line-actions { display:flex; flex-wrap:wrap; gap:5px; grid-column:1/-1; }
+  .dub-validation { border-radius:8px; padding:9px 11px; background:#281d1a; color:#ffc3b4; font-size:13px; }
+  .dub-project-bar { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:8px; align-items:end; }
+  .dub-project-status { min-height:20px; }
+  @media (max-width:510px) { .dub-project-bar { grid-template-columns:1fr auto; } .dub-project-bar label { grid-column:1/-1; } }
+  .dub-time { color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; padding:6px 2px; white-space:nowrap; }
+  .dub-output video { width:100%; max-height:420px; background:#080b09; border-radius:8px; }
   [hidden] { display: none !important; }
   @media (max-width: 720px) { .layout { grid-template-columns: 1fr; } main { padding: 24px 14px 42px; } }
   @media (max-width: 390px) { .grid { grid-template-columns: 1fr; } .tabs { gap: 2px; } .tabs button { padding-inline: 7px; font-size: 13px; } }
@@ -84,6 +101,7 @@
     <button id="train-tab" type="button" role="tab" aria-selected="false" aria-controls="train-panel" tabindex="-1">Train</button>
     <button id="weight-tab" type="button" role="tab" aria-selected="false" aria-controls="weight-panel" tabindex="-1">Weight Space</button>
     <button id="sing-tab" type="button" role="tab" aria-selected="false" aria-controls="sing-panel" tabindex="-1">Singing</button>
+    <button id="dub-tab" type="button" role="tab" aria-selected="false" aria-controls="dub-panel" tabindex="-1">Dub</button>
   </div>
   <div class="layout">
     <div>
@@ -326,6 +344,30 @@
           <a id="sing-download" download>Download singing WAV</a>
         </div>
       </section>
+      <section id="dub-panel" role="tabpanel" aria-labelledby="dub-tab" class="stack" hidden>
+        <h2>Dub a video</h2>
+        <p class="hint">Transcribe dialogue by speaker, assign a saved voice to each speaker, then render a dubbed MP4.</p>
+        <div class="dub-project-bar">
+          <label>Saved projects<select id="dub-projects"><option value="">Open a saved project…</option></select></label>
+          <button id="dub-save" type="button" disabled>Save now</button>
+          <button id="dub-refresh-projects" type="button">Refresh</button>
+        </div>
+        <p id="dub-project-status" class="hint dub-project-status" role="status">Transcript edits save automatically.</p>
+        <label>Speaker count<select id="dub-speaker-count"><option value="">Auto detect</option></select></label>
+        <label>Names and vocabulary (optional)<input id="dub-hint" maxlength="500" placeholder="Jeremy, Mark, Czechoslovakia"></label>
+        <label class="dub-upload">Choose a video<input id="dub-file" type="file" accept=".mp4,.mov,.webm,.mkv,.m4v,.avi,video/*"></label>
+        <p class="hint">MP4, MOV, WebM, MKV, M4V or AVI · up to 512 MiB</p>
+        <div class="row"><button id="dub-analyze" class="primary" type="button" disabled>Upload and analyze</button><span id="dub-file-name" class="hint"></span></div>
+        <div id="dub-editor" class="stack" hidden>
+          <div class="row between"><h2>Transcript</h2><div class="row"><button id="dub-add-line" type="button">Add line</button><button id="dub-add-speaker" type="button">Add speaker</button></div></div>
+          <p class="hint">Edit the words and speaker labels before rendering. The finished video uses the dubbed dialogue as its full audio track.</p>
+          <p id="dub-validation" class="dub-validation" role="alert" hidden></p>
+          <div id="dub-speakers" class="stack"></div><div id="dub-segments" class="stack"></div>
+          <div class="row"><button id="dub-render" class="primary" type="button">Render dubbed video</button></div>
+        </div>
+        <div id="dub-output" class="stack dub-output" hidden><video id="dub-player" controls></video><a id="dub-download" download="dubbed.mp4">Download dubbed MP4</a></div>
+        <p id="dub-status" class="hint" role="status">Your video stays on this Mac.</p>
+      </section>
     </div>
     <div class="stack">
       <section class="stack" aria-labelledby="job-heading">
@@ -358,10 +400,11 @@
 </template>
 <script src="/listen.js"></script>
 <script src="/singing-editor.js"></script>
+<script src="/dub.js"></script>
 <script>
   const el = id => document.getElementById(id);
   const audioUrl = file => '/audio?' + new URLSearchParams({file});
-  const labels = {listen: 'Narration', speak: 'Generation', sing: 'Singing render', prepare: 'Preparation', train: 'Training', resume: 'Resumed training', evaluate: 'Evaluation', 'bind-voice': 'Voice binding', 'transcribe-reference': 'Reference transcription', 'weight-space': 'Pitch experiment', 'resume-weight-space': 'Pitch experiment'};
+  const labels = {listen: 'Narration', speak: 'Generation', sing: 'Singing render', 'dub-analyze': 'Video analysis', 'dub-render': 'Video dubbing', prepare: 'Preparation', train: 'Training', resume: 'Resumed training', evaluate: 'Evaluation', 'bind-voice': 'Voice binding', 'transcribe-reference': 'Reference transcription', 'weight-space': 'Pitch experiment', 'resume-weight-space': 'Pitch experiment'};
   let inventory = {adapters: [], folders: {}, references: [], outputs: []};
   let lastJob = '';
   let submitting = false;

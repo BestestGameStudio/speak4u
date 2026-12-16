@@ -466,6 +466,10 @@ def _join_speech(chunks, sample_rate):
     return np.concatenate(pieces)
 
 
+class SparkTokenLimitError(SystemExit):
+    """Spark reached its configured semantic token limit for a text segment."""
+
+
 def _generate_segment(spark, text, speaker, max_tokens, voice_tokens, reference_prefix=None):
     import mlx.core as mx
     from mlx_lm import stream_generate
@@ -511,7 +515,9 @@ def _generate_segment(spark, text, speaker, max_tokens, voice_tokens, reference_
         print("The transcript prompt did not generate complete speech. Retrying with the same reference audio alone.", flush=True)
         return _generate_segment(spark, text, speaker, max_tokens, voice_tokens)
     if len(ids) >= max_tokens:
-        raise SystemExit(f"Spark-TTS reached the token limit for {text!r}. Try shorter text or increase --max-tokens.")
+        raise SparkTokenLimitError(
+            f"Spark-TTS reached the token limit for {text!r}. Try shorter text or increase --max-tokens."
+        )
     raise SystemExit(
         f"Spark-TTS could not finish the segment {text!r}. It generated "
         f"{len(speaker_ids)} of 32 speaker tokens and {len(speech_ids)} speech tokens. "

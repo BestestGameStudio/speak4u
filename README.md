@@ -32,6 +32,10 @@ In **Train**, choose **Spark-TTS (0.5B)** or **Qwen3-TTS (0.6B Base)** under **B
 
 The server listens only on this Mac and runs one job at a time. Voiceu uses cached model weights when available and downloads missing files automatically. The **Stop** button interrupts a job and lets training save a checkpoint once LoRA is initialized. Use `make ui PORT=8766` if you need a different port.
 
+## Dub a video
+
+In Voiceu Studio, open **Dub**, upload a video up to 512 MiB, then choose **Auto detect** or specify 1–12 speakers before analysis. Speaker assignment is approximate; choosing a count can help when automatic grouping misses speakers. Add names or terms in the transcription hint to help recognition. Each speaker row reports its transcript line count and has a **Play sample** button for a representative original line (up to five seconds when available). Edit transcript text, speaker labels, and line timestamps, then assign saved voices and render. Edited or new line times are used as entered; lines must fit in the video and cannot overlap. Automatic transcript timing may borrow up to 0.4 seconds from the following gap. The original audio is completely replaced. The MP4 is saved under `output/dubs/<id>/dubbed.mp4`. Transcript edits and voice assignments are saved as a separate local draft and restored when the workspace restarts.
+
 ## Listen to a book
 
 Run `make ui`, open [Voiceu Studio](http://127.0.0.1:8765), and select **Listen**. Choose a text PDF or unprotected EPUB, a saved voice (Mitra v3 by default when available), and an inclusive **From** and **Through** range. Press **Read aloud**. Select the same start and end for one page or chapter. PDF numbers count from the first physical page. EPUB sections follow reading order and use headings when available. Scans need OCR first.

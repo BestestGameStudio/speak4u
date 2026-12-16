@@ -60,6 +60,7 @@ class Workspace:
         self.lock = Lock()
         self.process = None
         self.job = None
+        self.dub_files = {}
         self.reading_cache = None
         self.reading = None
         self.reading_job = None
@@ -450,10 +451,17 @@ class Workspace:
         with self.lock:
             if self.process is not None:
                 raise ValueError("Wait for the current job to finish or stop it first.")
-            args, output = self.command(request)
+            if request.get("action") in {"dub-analyze", "dub-render"}:
+                from .dub_job import prepare
+                command, output, dub_id = prepare(self, request)
+                executable = [sys.executable, "-u", *command]
+            else:
+                executable_args, output = self.command(request)
+                executable = [sys.executable, "-u", "-m", "voiceu.cli", *executable_args]
+                dub_id = None
             env = {**os.environ, "HF_HUB_DISABLE_TELEMETRY": "1"}
             process = subprocess.Popen(
-                [sys.executable, "-u", "-m", "voiceu.cli", *args], cwd=self.root,
+                executable, cwd=self.root,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                 errors="replace", env=env, start_new_session=True,
             )
@@ -462,6 +470,8 @@ class Workspace:
                 "id": uuid4().hex, "action": request["action"], "status": "running",
                 "progress": None, "log": deque(maxlen=100), "output": output,
             }
+            if dub_id:
+                self.job["dubId"] = dub_id
             if request["action"] == "listen":
                 self.job["clips"] = []
                 self.reading_job = self.job
@@ -484,10 +494,13 @@ class Workspace:
                         continue
                     if self.job["action"] == "evaluate" and not line.startswith("Evaluating clip "):
                         continue
-                    match = re.search(
-                        r"^(?:Training:.*?\|\s*|Generating segment |Preparing recording |Evaluating clip |Singing (?:note|phrase) )(\d+)/(\d+)",
-                        line,
-                    )
+                    if self.job["action"] == "dub-render":
+                        match = re.fullmatch(r"Dubbing line (\d+)/(\d+)", line)
+                    else:
+                        match = re.search(
+                            r"^(?:Training:.*?\|\s*|Generating segment |Preparing recording |Evaluating clip |Singing (?:note|phrase) )(\d+)/(\d+)",
+                            line,
+                        )
                     if match:
                         self.job["progress"] = [int(value) for value in match.groups()]
         code = process.wait()
@@ -536,7 +549,7 @@ class Handler(BaseHTTPRequestHandler):
     def json(self, value, code=200):
         self.respond(code, json.dumps(value).encode(), "application/json")
 
-    def send_audio(self, path):
+    def send_media(self, path, content_type):
         with path.open("rb") as file:
             size = os.fstat(file.fileno()).st_size
             start, end = 0, size - 1
@@ -558,7 +571,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
             remaining = end - start + 1
             self.send_response(206 if requested else 200)
-            self.send_header("Content-Type", "audio/mpeg" if path.suffix == ".mp3" else "audio/wav")
+            self.send_header("Content-Type", content_type)
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Length", str(remaining))
             if requested:
@@ -585,10 +598,58 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(200, Path(__file__).with_name("listen.js").read_bytes(), "text/javascript; charset=utf-8")
         elif target.path == "/singing-editor.js":
             self.respond(200, Path(__file__).with_name("singing-editor.js").read_bytes(), "text/javascript; charset=utf-8")
+        elif target.path == "/dub.js":
+            self.respond(200, Path(__file__).with_name("dub.js").read_bytes(), "text/javascript; charset=utf-8")
         elif target.path == "/api/inventory":
             self.json(self.workspace.inventory())
         elif target.path == "/api/job":
             self.json(self.workspace.status())
+        elif target.path == "/api/dub/projects":
+            from .dub_projects import list_projects
+            self.json({"projects": list_projects(self.workspace)})
+        elif target.path == "/api/dub/project":
+            project_id = parse_qs(target.query).get("id", [""])[0]
+            try:
+                from .dub_projects import load_project
+                self.json(load_project(self.workspace, project_id))
+            except (ValueError, OSError, json.JSONDecodeError, KeyError):
+                self.send_error(404)
+        elif target.path == "/api/dub/source":
+            project_id = parse_qs(target.query).get("id", [""])[0]
+            try:
+                from .dub_projects import source_path
+                path = source_path(self.workspace, project_id)
+                self.send_media(path, {
+                    ".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm",
+                    ".mkv": "video/x-matroska", ".m4v": "video/mp4", ".avi": "video/x-msvideo",
+                }.get(path.suffix.lower(), "application/octet-stream"))
+            except (ValueError, OSError):
+                self.send_error(404)
+        elif target.path == "/api/dub/transcript":
+            dub_id = parse_qs(target.query).get("id", [""])[0]
+            try:
+                if dub_id not in self.workspace.dub_files:
+                    raise ValueError
+                path = inside(self.workspace.output, f"dubs/{dub_id}/transcript.json")
+                transcript = json.loads(path.read_text(encoding="utf-8"))
+                if "duration" not in transcript:
+                    from .dub_job import duration
+                    transcript["duration"] = duration(self.workspace.dub_files[dub_id])
+                self.json(transcript)
+            except (ValueError, OSError, json.JSONDecodeError):
+                self.send_error(404)
+        elif target.path == "/api/dub/video":
+            dub_id = parse_qs(target.query).get("id", [""])[0]
+            try:
+                if dub_id not in self.workspace.dub_files:
+                    raise ValueError
+                path = inside(self.workspace.output, f"dubs/{dub_id}/dubbed.mp4")
+                if not path.is_file(): raise ValueError
+                self.send_media(path, "video/mp4")
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            except (ValueError, OSError):
+                self.send_error(404)
         elif target.path == "/api/experiment":
             name = parse_qs(target.query).get("name", [""])[0]
             try:
@@ -606,7 +667,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 path = Path(self.workspace.reading.name) / f"{index}.wav"
             try:
-                self.send_audio(path)
+                self.send_media(path, "audio/wav")
             except (BrokenPipeError, ConnectionResetError, FileNotFoundError):
                 return
         elif target.path in ("/audio", "/mp3"):
@@ -619,7 +680,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(404)
                 return
             try:
-                self.send_audio(path)
+                self.send_media(path, "audio/mpeg" if path.suffix == ".mp3" else "audio/wav")
             except (BrokenPipeError, ConnectionResetError):
                 return
         else:
@@ -631,6 +692,46 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(403)
             return
         target = urlsplit(self.path)
+        if target.path == "/api/dub/project":
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if not 0 < size <= 20_000_000:
+                    raise ValueError("Project update is empty or too large.")
+                payload = json.loads(self.rfile.read(size))
+                from .dub_projects import save_project
+                self.json(save_project(self.workspace, payload))
+            except (ValueError, OSError, json.JSONDecodeError) as exc:
+                self.json({"error": str(exc)}, 400)
+            return
+        if target.path == "/api/dub/upload":
+            if self.headers.get_content_type() != "application/octet-stream":
+                self.json({"error": "Send one video file per upload."}, 415)
+                return
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if not 0 < size <= MAX_UPLOAD_BYTES:
+                    raise ValueError("Choose a video up to 512 MiB.")
+                filename = parse_qs(target.query).get("filename", [""])[0]
+                ext = Path(recording_name(filename, "video")).suffix.lower()
+                if ext not in {".mp4", ".mov", ".webm", ".mkv", ".m4v", ".avi"}:
+                    raise ValueError("Choose an MP4, MOV, WebM, MKV, M4V or AVI video.")
+                dub_id = uuid4().hex
+                folder = inside(self.workspace.output, f"dubs/{dub_id}")
+                folder.mkdir(parents=True, exist_ok=False)
+                video = folder / ("source" + ext)
+                remaining = size
+                with video.open("wb") as destination:
+                    while remaining:
+                        chunk = self.rfile.read(min(65536, remaining))
+                        if not chunk: raise ValueError("Video upload ended early.")
+                        destination.write(chunk)
+                        remaining -= len(chunk)
+                (folder / "original_filename.txt").write_text(filename, encoding="utf-8")
+                self.workspace.dub_files[dub_id] = video
+                self.json({"id": dub_id}, 201)
+            except (ValueError, OSError) as exc:
+                self.json({"error": str(exc)}, 400)
+            return
         if target.path == "/api/book":
             from .books import MAX_BOOK, extract
 
