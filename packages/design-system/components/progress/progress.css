@@ -1,0 +1,76 @@
+@import "../display/display.css";
+
+ds-progress {
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    min-width: 0;
+}
+
+ds-progress > label.ds-display {
+    order: 1;
+    align-self: flex-end;
+    display: grid;
+    place-items: center;
+    width: min(100%, clamp(9rem, 28%, 14rem));
+    height: auto;
+    min-height: 1.875rem;
+    padding: 0 var(--ds-space-2) var(--ds-space-1);
+    overflow-wrap: anywhere;
+}
+
+ds-progress > progress {
+    display: block;
+    width: 100%;
+    accent-color: var(--ds-accent);
+}
+
+ds-progress > .ds-progress-strip {
+    display: none;
+}
+
+@media (forced-colors: none) {
+    ds-progress:defined > label.ds-display:has(~ progress[value]) {
+        z-index: 1;
+        margin-top: -2px;
+        border-top: 0;
+        border-radius: 0 0 6px 6px;
+        box-shadow: 0 1px 0 #ffffff1f;
+    }
+
+    ds-progress:defined > progress[value] {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        clip-path: inset(50%);
+    }
+
+    ds-progress > progress[value] ~ .ds-progress-strip {
+        display: grid;
+        grid-auto-flow: column;
+        grid-auto-columns: 1fr;
+        height: var(--ds-progress-height, 4rem);
+        padding: var(--ds-space-2) var(--ds-space-1);
+        border: 1px solid #06090d;
+        border-radius: 6px;
+        background: var(--ds-recess);
+        box-shadow: var(--ds-inset);
+    }
+
+    ds-progress > label.ds-display ~ .ds-progress-strip {
+        border-bottom-right-radius: 0;
+    }
+}
+
+.ds-progress-strip > i {
+    width: 64%;
+    justify-self: center;
+    border-radius: 2px;
+    background: linear-gradient(#4c535c, #363d46);
+    box-shadow: inset 0 1px 0 #ffffff18, 0 1px 1px #000;
+}
+
+.ds-progress-strip > i.lit {
+    background: linear-gradient(90deg, #39aaff, var(--ds-accent) 45%, #45afff);
+    box-shadow: inset 0 1px 1px var(--ds-led), 0 0 4px #119affb3, 0 0 13px #007aff75;
+}

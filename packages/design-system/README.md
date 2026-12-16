@@ -139,3 +139,30 @@ Without JavaScript the select remains usable.
 - Use the keyboard or open the readout to pick an option directly.
 - Set `--ds-dial-width` for the whole control and `--ds-dial-size` for the
   knob with its scale. Best for short lists with concise option labels.
+
+## Segmented progress
+
+Open the [progress preview](components/progress/preview.html) to see plain and labeled bars
+through a simulated task. Load the base styles before the component.
+
+```html
+<link rel="stylesheet" href="./components/progress/progress.css">
+<script defer src="./components/progress/progress.js"></script>
+<ds-progress>
+    <progress aria-label="Overall progress" max="100" value="50"></progress>
+</ds-progress>
+<ds-progress>
+    <label class="ds-display" for="stage">Training</label>
+    <progress id="stage" max="100" value="50"></progress>
+</ds-progress>
+```
+
+The optional LED label attaches to the lower right of the bar. Use the native
+label’s `for` attribute to identify its progress element and update its text
+when the stage changes. The progress stylesheet imports the display styles.
+Update the native progress element’s `value` directly or use Reactive UI’s
+`bind(meter, 'value', percent)`. Each segment lights when its full share of
+`max` is reached. Set `segments` from 1 to 100 (default 32) and adjust the
+bar height with `--ds-progress-height`. Omit `value` for indeterminate tasks.
+The native progress bar remains available without JavaScript, in forced colors
+and when the task has no known percentage.

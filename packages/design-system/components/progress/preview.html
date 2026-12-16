@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Segmented progress</title>
+<link rel="stylesheet" href="../../styles/index.css">
+<link rel="stylesheet" href="../button/button.css">
+<link rel="stylesheet" href="progress.css">
+<script defer src="progress.js"></script>
+<style>
+    body { background: var(--ds-background); color: var(--ds-text); margin: 0; padding: 1rem; }
+    main {
+        max-width: 48rem;
+        margin: 2rem auto;
+        background: var(--ds-panel);
+        box-shadow: var(--ds-bevel), 0 12px 24px #0009;
+        border: 1px solid #080a0b;
+        border-radius: 10px;
+        padding: clamp(1rem, 4vw, 2rem);
+    }
+    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; }
+    h1 { margin: 0; }
+    .ds-button { min-width: 8rem; }
+    ds-progress { margin-top: var(--ds-space-6); --ds-progress-height: clamp(2rem, 7vw, 4rem); }
+</style>
+<main>
+    <header>
+        <h1 class="ds-heading">Segmented progress</h1>
+        <button class="ds-button" type="button" id="play">Run demo</button>
+    </header>
+    <ds-progress>
+        <progress id="overall" aria-label="Overall progress" value="50" max="100"></progress>
+    </ds-progress>
+    <ds-progress>
+        <label class="ds-display" for="stage" aria-live="polite">Training</label>
+        <progress id="stage" value="50" max="100"></progress>
+    </ds-progress>
+</main>
+<script>
+    const overall = document.querySelector('#overall');
+    const stage = document.querySelector('#stage');
+    const label = document.querySelector('label');
+    const play = document.querySelector('#play');
+    const stages = ['Preparing', 'Training', 'Generating'];
+    let timer;
+    let step = 0;
+
+    function render() {
+        overall.value = step / stages.length;
+        const name = stages[Math.floor(step / 100)] ?? 'Complete';
+        if (label.textContent !== name) label.textContent = name;
+        stage.value = overall.value === 100 ? 100 : step % 100;
+    }
+
+    function stop() {
+        clearInterval(timer);
+        timer = undefined;
+        if (overall.value === 100) step = 0;
+        play.textContent = step ? 'Resume' : 'Run demo';
+    }
+
+    play.addEventListener('click', () => {
+        if (timer) return stop();
+        play.textContent = 'Pause';
+        render();
+        timer = setInterval(() => {
+            step++;
+            render();
+            if (overall.value === 100) stop();
+        }, 30);
+    });
+</script>
+</html>
