@@ -1,0 +1,16 @@
+:root {
+    --ds-space-1: 0.25rem;
+    --ds-space-2: 0.5rem;
+    --ds-space-3: 0.75rem;
+    --ds-space-4: 1rem;
+    --ds-space-5: 1.25rem;
+    --ds-space-6: 1.5rem;
+    --ds-space-8: 2rem;
+
+    --ds-panel-padding: var(--ds-space-6);
+    --ds-panel-gap: var(--ds-space-4);
+    --ds-control-gap: var(--ds-space-3);
+    --ds-control-padding-inline: var(--ds-space-4);
+    --ds-control-padding-block: var(--ds-space-2);
+    --ds-label-gap: var(--ds-space-1);
+}

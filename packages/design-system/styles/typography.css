@@ -1,0 +1,27 @@
+:root {
+    --ds-font-label: "DIN Condensed", "Bahnschrift SemiCondensed", "Bahnschrift",
+        "Arial Narrow", "Roboto Condensed", "Liberation Sans Narrow", "DejaVu Sans Condensed", sans-serif;
+    --ds-font-body: system-ui, sans-serif;
+    --ds-font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+}
+
+.ds-heading {
+    font: 700 1.5rem/1.2 "DIN Alternate", var(--ds-font-label);
+    letter-spacing: 0.025em;
+}
+
+.ds-label {
+    font: 700 0.875rem/1.25 var(--ds-font-label);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+}
+
+.ds-body {
+    font: 400 1rem/1.5 var(--ds-font-body);
+}
+
+.ds-readout {
+    font: 500 1.25rem/1.2 var(--ds-font-mono);
+    font-variant-numeric: tabular-nums slashed-zero;
+    font-variant-ligatures: none;
+}

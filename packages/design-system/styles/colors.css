@@ -1,0 +1,20 @@
+:root {
+    --ds-background: #101216;
+    --ds-recess: #090d12;
+    --ds-surface: #262a30;
+    --ds-edge: #535a63;
+    --ds-panel:
+        repeating-linear-gradient(0deg, #ffffff03 0 1px, transparent 1px 3px),
+        linear-gradient(108deg, transparent 8%, #ffffff08 36%, transparent 68%),
+        linear-gradient(180deg, #343940, var(--ds-surface) 38%, #1e2228);
+    --ds-bevel: inset 0 1px 0 #ffffff26, inset 0 -1px 0 #00000080;
+    --ds-inset: inset 0 2px 4px #000000a6, 0 1px 0 #ffffff1f;
+
+    --ds-text: #f1f4f7;
+    --ds-muted: #b5beca;
+    --ds-accent: #72c6ff;
+    --ds-on-accent: #071829;
+
+    --ds-led: #b6eeff;
+    --ds-glow: 0 0 3px 1px #27acff, 0 0 12px 2px #007aff99;
+}
