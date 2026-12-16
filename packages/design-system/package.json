@@ -3,6 +3,7 @@
   "private": true,
   "exports": {
     ".": "./styles/index.css",
-    "./styles/*.css": "./styles/*.css"
+    "./styles/*.css": "./styles/*.css",
+    "./button.css": "./components/button/button.css"
   }
 }

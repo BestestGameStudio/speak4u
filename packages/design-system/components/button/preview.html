@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Button states</title>
+<link rel="stylesheet" href="../../styles/index.css">
+<link rel="stylesheet" href="button.css">
+<style>
+    body {
+        margin: 0;
+        padding: var(--ds-space-6);
+        background: var(--ds-background);
+        color: var(--ds-text);
+        font-family: var(--ds-font-body);
+    }
+    main {
+        max-width: 50rem;
+        margin: var(--ds-space-4) auto;
+        padding: var(--ds-space-8) clamp(1rem, 5vw, 3rem);
+        background: var(--ds-panel);
+        border: 1px solid #080a0b;
+        border-radius: 10px;
+        box-shadow: var(--ds-bevel), 0 10px 24px #0008;
+        position: relative;
+    }
+    main::before, main::after {
+        content: "";
+        position: absolute;
+        inset: 13px;
+        height: 14px;
+        background: linear-gradient(135deg, #47505b 44%, #15171b 45% 55%, #47505b 56%);
+        background-size: 14px 14px;
+        background-repeat: space no-repeat;
+        mask: radial-gradient(circle, black 6px, transparent 7px) left / 14px 14px no-repeat,
+            radial-gradient(circle, black 6px, transparent 7px) right / 14px 14px no-repeat;
+    }
+    main::after { top: auto; }
+    header, .live { display: flex; align-items: center; flex-wrap: wrap; gap: var(--ds-space-5); }
+    header { justify-content: space-between; }
+    h1, h2 { margin: 0; }
+    .ds-label { color: var(--ds-muted); }
+    .samples {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+        gap: 2.4rem var(--ds-panel-gap);
+        padding: var(--ds-space-8) 0;
+        margin: var(--ds-space-5) 0;
+        border-block: 1px solid #101318;
+        box-shadow: 0 1px #ffffff20, inset 0 1px #ffffff20;
+        pointer-events: none;
+    }
+    figure { margin: 0; text-align: center; }
+    figcaption { margin-bottom: var(--ds-space-4); }
+    .ds-button { width: 11rem; max-width: 100%; }
+    .live { margin: var(--ds-space-4) 0 var(--ds-space-2); }
+    output {
+        flex: 1 1 12rem;
+        background: var(--ds-recess);
+        color: var(--ds-accent);
+        box-shadow: var(--ds-inset);
+        padding: var(--ds-space-4);
+        font: 0.875rem/1.4 var(--ds-font-mono);
+        border-radius: 5px;
+    }
+    @media (max-width: 36rem) {
+        body { padding: var(--ds-space-2); }
+        .live { flex-direction: column; align-items: stretch; }
+        .live > * { width: auto; flex: auto; }
+    }
+</style>
+<main>
+    <header>
+        <h1 class="ds-heading">Button states</h1>
+        <span class="ds-label">Controls &nbsp; / &nbsp; 01</span>
+    </header>
+    <section class="samples" aria-label="Visual samples">
+        <figure><figcaption class="ds-label">Default</figcaption>
+            <button class="ds-button" type="button" inert>Run test</button></figure>
+        <figure><figcaption class="ds-label">Hover</figcaption>
+            <button class="ds-button" type="button" inert data-preview="hover">Run test</button></figure>
+        <figure><figcaption class="ds-label">Keyboard focus</figcaption>
+            <button class="ds-button" type="button" inert data-preview="focus">Run test</button></figure>
+        <figure><figcaption class="ds-label">Active · Held</figcaption>
+            <button class="ds-button" type="button" inert data-preview="active">Run test</button></figure>
+        <figure><figcaption class="ds-label">Disabled</figcaption>
+            <button class="ds-button" type="button" disabled>Run test</button></figure>
+        <figure><figcaption class="ds-label">In progress</figcaption>
+            <button class="ds-button" type="button" disabled aria-busy="true">Testing…</button></figure>
+    </section>
+    <h2 class="ds-label">Try the controls</h2>
+    <div class="live">
+        <button class="ds-button" type="button" id="run">Run test</button>
+        <button class="ds-button" type="button" id="monitor" aria-pressed="true">Monitor</button>
+        <output id="status"></output>
+    </div>
+</main>
+<script>
+    const run = document.getElementById('run');
+    const monitor = document.getElementById('monitor');
+    const statusLine = document.getElementById('status');
+    let message = 'Ready';
+
+    function report() {
+        const mode = monitor.getAttribute('aria-pressed') === 'true' ? 'on' : 'off';
+        statusLine.textContent = message + ' · Monitor ' + mode;
+    }
+
+    monitor.addEventListener('click', () => {
+        monitor.setAttribute('aria-pressed', monitor.getAttribute('aria-pressed') !== 'true');
+        report();
+    });
+
+    run.addEventListener('click', () => {
+        run.disabled = true;
+        run.setAttribute('aria-busy', 'true');
+        run.textContent = 'Testing…';
+        message = 'Testing…';
+        report();
+        setTimeout(() => {
+            run.disabled = false;
+            run.removeAttribute('aria-busy');
+            run.textContent = 'Run test';
+            message = 'Complete';
+            report();
+        }, 3000);
+    });
+    report();
+</script>
+</html>

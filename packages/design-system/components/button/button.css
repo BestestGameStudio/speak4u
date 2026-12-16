@@ -1,0 +1,87 @@
+.ds-button {
+    appearance: none;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--ds-control-gap);
+    min-block-size: 2.875rem;
+    padding: var(--ds-control-padding-block) var(--ds-control-padding-inline);
+    border: 1px solid #090b0f;
+    border-radius: 6px;
+    background: linear-gradient(#454c56, #343942 52%, #2c3139);
+    color: var(--ds-text);
+    box-shadow: inset 0 1px #ffffff40, inset 0 0 0 1px #ffffff0d,
+        0 3px #181b20, 0 4px 0 2px var(--ds-recess), 0 5px 0 2px #ffffff21,
+        0 4px 7px 1px #0008;
+    font: 700 1rem/1.25 var(--ds-font-label);
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    text-shadow: 0 1px 2px #0009;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.ds-button::before {
+    content: "";
+    flex: none;
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    background: var(--ds-recess);
+    box-shadow: inset 0 2px 2px #000a, 0 1px 0 #ffffff47;
+}
+
+.ds-button:enabled:is(:hover, [data-preview="hover"]) {
+    background: linear-gradient(#525c69, #3f4854 52%, #343c47);
+    color: var(--ds-accent);
+}
+
+.ds-button:is(:focus-visible, [data-preview="focus"]) {
+    outline: 2px solid var(--ds-accent);
+    outline-offset: 6px;
+}
+
+.ds-button:enabled:is(:active, [data-preview="active"]),
+.ds-button[aria-pressed="true"]:enabled {
+    background: linear-gradient(#202831, #303b47);
+    box-shadow: var(--ds-inset), 0 0 0 2px var(--ds-recess), 0 1px 0 2px #ffffff21;
+    transform: translateY(3px);
+    color: var(--ds-accent);
+}
+
+.ds-button:enabled:is(:active, [data-preview="active"], [aria-pressed="true"])::before,
+.ds-button[aria-busy="true"]::before {
+    background: var(--ds-led);
+    box-shadow: var(--ds-glow);
+}
+
+.ds-button:disabled {
+    cursor: not-allowed;
+    color: #929ba6;
+    background: linear-gradient(#30343a, var(--ds-surface));
+    box-shadow: var(--ds-bevel), 0 2px var(--ds-recess), 0 3px 0 1px #ffffff15;
+}
+
+.ds-button[aria-busy="true"] {
+    cursor: progress;
+    color: var(--ds-accent);
+    background: linear-gradient(#293e52, #1b2b3c);
+    box-shadow: var(--ds-bevel), 0 2px var(--ds-recess), 0 3px 0 1px #ffffff15;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .ds-button[aria-busy="true"]::before {
+        animation: ds-button-pulse 1.6s ease-in-out infinite alternate;
+    }
+}
+
+@keyframes ds-button-pulse {
+    to { opacity: 0.48; }
+}
+
+@media (forced-colors: active) {
+    .ds-button { border-color: ButtonText; }
+    .ds-button:disabled { border-color: GrayText; }
+    .ds-button[aria-pressed="true"] { border: 3px double Highlight; }
+}
