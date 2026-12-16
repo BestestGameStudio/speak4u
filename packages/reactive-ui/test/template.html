@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Template tests</title>
+<template id="counter">
+    <div ref="root"><span><output ref="count"></output></span></div>
+</template>
+<template id="empty"></template>
+<template id="many"><i></i><b></b></template>
+<template id="text">extra<b></b></template>
+<template id="duplicate"><div ref="x"><i ref="x"></i></div></template>
+<template id="blank"><div ref=" "></div></template>
+<pre id="result">Running</pre>
+<script type="module">
+    import { template } from '../template.js';
+    import { bind } from '../bind.js';
+    import { signal } from '../signal.js';
+
+    const result = document.getElementById('result');
+    function check(condition, message) {
+        if (!condition) {
+            result.textContent = message;
+            throw new Error(message);
+        }
+    }
+
+    const first = template('counter');
+    const second = template('counter');
+    check(first.element === first.refs.root, 'Missing root ref');
+    check(first.element.contains(first.refs.count), 'Missing nested ref');
+    check(!first.element.isConnected, 'Clone should be detached');
+    document.body.append(first.element, second.element);
+    const count = signal(1);
+    const stop = bind(first.refs.count, 'textContent', count);
+    count.set(2);
+    check(first.refs.count.textContent === '2', 'Binding failed');
+    check(second.refs.count.textContent === '', 'Shared references');
+    check(template('counter').refs.count.textContent === '', 'Original mutated');
+    stop();
+    count.set(3);
+    check(first.refs.count.textContent === '2', 'Cleanup failed');
+
+    for (const id of ['missing', 'result', 'empty', 'many', 'text', 'duplicate', 'blank']) {
+        let rejected = false;
+        try { template(id); } catch (error) { rejected = error.message.includes(id); }
+        check(rejected, 'Expected a template error for ' + id);
+    }
+    result.textContent = 'PASS';
+</script>

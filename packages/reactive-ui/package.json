@@ -1,0 +1,13 @@
+{
+  "name": "reactive-ui",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./signal": "./signal.js",
+    "./bind": "./bind.js",
+    "./template": "./template.js"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}
