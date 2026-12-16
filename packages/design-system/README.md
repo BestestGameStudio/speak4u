@@ -1,7 +1,7 @@
 # Design system
 
 Load `styles/index.css` for all three stylesheets, or link individual files.
-No JavaScript, build step, font downloads, or Reactive UI dependency is required.
+No JavaScript, build step, external font requests, or Reactive UI dependency is required.
 
 ```html
 <link rel="stylesheet" href="./styles/index.css">
@@ -23,6 +23,14 @@ No JavaScript, build step, font downloads, or Reactive UI dependency is required
   `--ds-glow` with `box-shadow`. Pair a lit indicator with a visible status label.
 - **Typography** — Apply `.ds-heading`, `.ds-label`, `.ds-body`, or `.ds-readout`
   explicitly. Labels display uppercase. Keep case-sensitive units in readouts.
-  DIN Alternate and DIN Condensed use local fallbacks when unavailable.
+  Headings use D-DIN Bold and labels use D-DIN Condensed Bold. Body text and
+  numeric readouts use system fonts.
 - **Spacing** — Each scale step is 0.25rem. Prefer named panel and control
   variables for consistent gaps and padding.
+
+## Bundled fonts
+
+Keep `fonts/` alongside `styles/` when copying the package. The two WOFF2 files
+are from [Datto’s D-DIN family](https://github.com/amcchord/datto-d-din).
+Include the [copyright notices and SIL Open Font License](fonts/OFL-1.1.txt)
+and [font log](fonts/FONTLOG.txt) when redistributing them.

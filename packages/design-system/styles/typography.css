@@ -1,12 +1,27 @@
+@font-face {
+    font-family: "D-DIN";
+    src: url("../fonts/D-DIN-Bold.woff2") format("woff2");
+    font-weight: 700;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: "D-DIN Condensed";
+    src: url("../fonts/D-DINCondensed-Bold.woff2") format("woff2");
+    font-weight: 700;
+    font-display: swap;
+}
+
 :root {
-    --ds-font-label: "DIN Condensed", "Bahnschrift SemiCondensed", "Bahnschrift",
+    --ds-font-heading: "D-DIN", "DIN Alternate", var(--ds-font-label);
+    --ds-font-label: "D-DIN Condensed", "DIN Condensed", "Bahnschrift SemiCondensed", "Bahnschrift",
         "Arial Narrow", "Roboto Condensed", "Liberation Sans Narrow", "DejaVu Sans Condensed", sans-serif;
     --ds-font-body: system-ui, sans-serif;
     --ds-font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "DejaVu Sans Mono", monospace;
 }
 
 .ds-heading {
-    font: 700 1.5rem/1.2 "DIN Alternate", var(--ds-font-label);
+    font: 700 1.5rem/1.2 var(--ds-font-heading);
     letter-spacing: 0.025em;
 }
 
