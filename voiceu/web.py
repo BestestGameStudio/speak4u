@@ -45,6 +45,16 @@ def recording_name(name, label):
     return name
 
 
+def saved_voice_files(directory, family):
+    if family == "qwen3_tts":
+        if (directory / QWEN_BOUND_REFERENCE).is_file():
+            return [QWEN_BOUND_REFERENCE]
+        files = [QWEN_REFERENCE_AUDIO, QWEN_REFERENCE_TEXT]
+    else:
+        files = ["speaker_tokens.json"]
+    return files if all((directory / file).is_file() for file in files) else []
+
+
 class Workspace:
     def __init__(self, root):
         self.root = root
@@ -112,16 +122,10 @@ class Workspace:
                 family = adapter_family(path)
             except (OSError, ValueError):
                 continue
-            if family == "qwen3_tts":
-                has_voice = (path / QWEN_BOUND_REFERENCE).is_file() or all(
-                    (path / file).is_file() for file in (QWEN_REFERENCE_AUDIO, QWEN_REFERENCE_TEXT)
-                )
-            else:
-                has_voice = (path / "speaker_tokens.json").is_file()
             adapters.append({
                 "path": str(directory),
                 "family": family,
-                "hasVoice": has_voice,
+                "hasVoice": bool(saved_voice_files(path, family)),
                 "checkpoint": "checkpoints" in directory.parts,
             })
         transcripts = self.prepared_transcripts()
