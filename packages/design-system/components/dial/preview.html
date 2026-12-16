@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rotary selector</title>
+<link rel="stylesheet" href="../../styles/index.css">
+<link rel="stylesheet" href="dial.css">
+<script defer src="dial.js"></script>
+<style>
+    body { background: var(--ds-background); color: var(--ds-text); margin: 0; padding: 4vw; }
+    main {
+        margin: 1rem auto;
+        max-width: 56rem;
+        border-radius: 12px;
+        background: var(--ds-panel);
+        box-shadow: var(--ds-bevel), 0 15px 25px #0009;
+        border: 1px solid #080a0b;
+    }
+    .rack { display: grid; grid-template-columns: auto 1fr; padding: 2rem; gap: 2rem; }
+    .controls { text-align: center; }
+    label { display: block; margin-bottom: .7rem; cursor: pointer; }
+    .screen {
+        min-width: 0;
+        padding: 1.5rem;
+        border-radius: 7px;
+        background: var(--ds-recess);
+        box-shadow: var(--ds-inset);
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 1rem;
+    }
+    header, footer, .legend { display:flex; align-items:center; justify-content:space-between; gap: 1rem; }
+    h1 { margin:0; }
+    .led { color: var(--ds-accent); }
+    .led::before {
+        content:""; display:inline-block; width:7px; height:7px; background:var(--ds-led);
+        border-radius:50%; box-shadow:var(--ds-glow); margin: 0 10px 2px 0;
+    }
+    svg {
+        display:block;
+        width:100%;
+        height: 9rem;
+        background: linear-gradient(#354c632e 1px, transparent 1px),
+                    linear-gradient(90deg, #354c632e 1px, transparent 1px);
+        background-size: 5% 25%;
+    }
+    path { stroke:var(--ds-accent); fill:none; stroke-width:2; vector-effect:non-scaling-stroke; }
+    .legend, footer { color:var(--ds-muted); }
+    footer { border-top:1px solid #101317;box-shadow:inset 0 1px #ffffff24;padding:1.25rem 2rem;flex-wrap:wrap; }
+    #rate-dial { --ds-dial-width: 10rem; --ds-dial-size: 7rem; }
+    .settings { display:flex; align-items:center; gap: 2rem; }
+    footer p { font: .875rem/1.65 var(--ds-font-body); margin: .35rem 0 0; max-width: 26rem; }
+    @media (max-width: 44rem) {
+        .rack { grid-template-columns: minmax(0,1fr); padding: 1.25rem; gap: 1rem; }
+        ds-dial { margin: auto; }
+        .screen { padding:1rem; }
+        footer { justify-content:center; padding:1.25rem; }
+        .settings { flex-direction:column; gap:0; }
+        svg { height: 6rem; }
+    }
+</style>
+<main>
+    <div class="rack">
+        <div class="controls">
+            <label class="ds-label" for="mode">Mode</label>
+            <ds-dial>
+                <select class="ds-display" id="mode" aria-controls="display">
+                    <option>Input</option>
+                    <option>Trim</option>
+                    <option selected>Mix</option>
+                    <option>Monitor</option>
+                    <option>Output</option>
+                </select>
+            </ds-dial>
+        </div>
+        <section class="screen" id="display" aria-live="polite">
+            <header><h1 class="ds-heading"></h1><span class="ds-label led">Preview</span></header>
+            <svg viewBox="0 0 600 144" preserveAspectRatio="none" aria-hidden="true"><path/></svg>
+            <div class="legend ds-label"><span id="caption"></span><span style="text-transform:none" id="sample"></span></div>
+        </section>
+    </div>
+    <footer>
+        <div class="settings">
+            <label for="rate" class="ds-label">Sample rate</label>
+            <ds-dial id="rate-dial">
+                <select class="ds-display" id="rate">
+                    <option>16 kHz</option><option>24 kHz</option><option>44.1 kHz</option>
+                    <option selected>48 kHz</option><option>96 kHz</option>
+                </select>
+            </ds-dial>
+        </div>
+        <div>
+            <div class="ds-label">Rotary selector</div>
+            <p>Turn the rim, click a mark, or scroll over the knob.
+            Click the blue readout for the full list, or use the arrow keys.</p>
+        </div>
+    </footer>
+</main>
+<script>
+    const mode = document.querySelector('#mode');
+    const rate = document.querySelector('#rate');
+    const views = [
+        ['Input signal', 'Channel 01'],
+        ['Trim region', 'Selection'],
+        ['Stereo mix', 'Left / Right'],
+        ['Level monitor', 'Peak level'],
+        ['Output signal', 'Master']
+    ];
+
+    function render() {
+        const index = mode.selectedIndex;
+        const [title, caption] = views[index];
+        document.querySelector('h1').textContent = title;
+        document.querySelector('#caption').textContent = caption;
+        document.querySelector('#sample').textContent = rate.value;
+        const bars = [];
+        for (let x = 2; x < 600; x += 4) {
+            const envelope = Math.sin(x / 58) ** 2 * .64 + Math.sin(x / 21) ** 2 * .36;
+            const height = 2 + 64 * envelope * (.65 + .35 * Math.sin(x * 7.1));
+            if (index === 1 && (x < 155 || x > 465)) continue;
+            if (index === 2) {
+                for (const y of [36,108]) {
+                    const h = height * (y === 36 ? .49 : .39);
+                    bars.push(`M${x} ${y-h}v${2*h}`);
+                }
+            } else if (index === 3) {
+                bars.push(`M${x} 144v-${height*2}`);
+            } else {
+                const h = index === 4 ? Math.min(44, height * 1.6) : height;
+                bars.push(`M${x} ${72-h}v${2*h}`);
+            }
+        }
+        document.querySelector('path').setAttribute('d', bars.join(''));
+    }
+    document.addEventListener('change', render);
+    render();
+</script>
+</html>

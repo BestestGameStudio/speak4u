@@ -65,3 +65,77 @@ const stopDisabled = bind(button, 'disabled', busy);
 const stopBusy = bind(button, 'ariaBusy', busy, String);
 const stopLabel = bind(button, 'textContent', busy, active => active ? 'Testing…' : 'Run test');
 ```
+
+## LED display
+
+Open the [interactive display preview](components/display/preview.html).
+After the base styles, load the display stylesheet and use the same class
+on an output, a single-select dropdown or a single-line input.
+
+```html
+<link rel="stylesheet" href="./components/display/display.css">
+<label for="duration">Duration</label>
+<output class="ds-display" id="duration">8.00 s</output>
+<label for="beats">Loop length</label>
+<select class="ds-display ds-display--notch" id="beats">
+    <option>8 beats</option>
+    <option>16 beats</option>
+</select>
+<label for="tempo">Tempo (BPM)</label>
+<input class="ds-display" id="tempo" type="number" value="120">
+```
+
+Add `ds-display--notch` to a select for a centered indicator. It brightens
+on hover and points up while open in browsers supporting `:open`. Omit
+the class for an uninterrupted display, as in the dial.
+
+Each element uses its native `value` property. To connect a readout to Reactive
+UI, use `bind(output, 'value', seconds, n => n.toFixed(2) + ' s')`. Listen for
+`input` on editable controls to send changes back to the application.
+
+### Numeric stepper
+
+Load the display styles and add the optional stepper script once. Wrap a
+number input to add the stacked controls on its right edge.
+
+```html
+<script defer src="./components/display/stepper.js"></script>
+<label for="gain">Gain (dB)</label>
+<ds-stepper>
+    <input class="ds-display" id="gain" type="number" min="-12" max="12" step="0.5" value="0">
+</ds-stepper>
+```
+
+The buttons use the input’s native step and limits. Each button press that
+changes the value emits bubbling `input` and `change` events. Disabled,
+read-only and `step="any"` inputs omit the buttons.
+
+## Rotary selector
+
+Open the [dial preview](components/dial/preview.html) in a browser. Load the
+base styles, then add the dial assets once per page. The dial stylesheet
+imports the display stylesheet.
+
+```html
+<link rel="stylesheet" href="./components/dial/dial.css">
+<script defer src="./components/dial/dial.js"></script>
+<label for="mode">Mode</label>
+<ds-dial>
+    <select class="ds-display" id="mode">
+        <option>Input</option>
+        <option selected>Mix</option>
+        <option>Output</option>
+    </select>
+</ds-dial>
+```
+
+The readout is a native single-select dropdown. Listen for its bubbling
+`change` event to switch views or apply a setting. For programmatic updates,
+set the select's value and dispatch an `input` event to sync the pointer.
+Without JavaScript the select remains usable.
+
+- Drag the rim, click a tick, drag vertically from the center or scroll over
+  the knob. The ends stop at the first and last enabled options.
+- Use the keyboard or open the readout to pick an option directly.
+- Set `--ds-dial-width` for the whole control and `--ds-dial-size` for the
+  knob with its scale. Best for short lists with concise option labels.

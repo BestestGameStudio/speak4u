@@ -4,6 +4,10 @@
   "exports": {
     ".": "./styles/index.css",
     "./styles/*.css": "./styles/*.css",
-    "./button.css": "./components/button/button.css"
+    "./button.css": "./components/button/button.css",
+    "./display.css": "./components/display/display.css",
+    "./stepper.js": "./components/display/stepper.js",
+    "./dial.css": "./components/dial/dial.css",
+    "./dial.js": "./components/dial/dial.js"
   }
 }

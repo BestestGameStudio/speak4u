@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LED display</title>
+<link rel="stylesheet" href="../../styles/index.css">
+<link rel="stylesheet" href="display.css">
+<script defer src="stepper.js"></script>
+<style>
+    body {
+        margin: 0;
+        padding: var(--ds-space-4);
+        background: var(--ds-background);
+        color: var(--ds-text);
+        font: .9rem/1.5 var(--ds-font-body);
+    }
+    main {
+        margin: 2rem auto;
+        max-width: 48rem;
+        padding: var(--ds-space-8);
+        border-radius: 10px;
+        background: var(--ds-panel);
+        box-shadow: var(--ds-bevel), 0 12px 24px #0009;
+        border: 1px solid #080a0b;
+    }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+    h1, p { margin: 0; }
+    .controls {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+        gap: var(--ds-space-6);
+        padding-block: var(--ds-space-6);
+        border-block: 1px solid #101317;
+        box-shadow: inset 0 1px #ffffff20, 0 1px #ffffff20;
+        margin-block: var(--ds-space-5);
+    }
+    .controls > div { display: grid; gap: var(--ds-space-2); text-align: center; min-width: 0; }
+    small, p, header span { color: var(--ds-muted); }
+</style>
+<main>
+    <header>
+        <h1 class="ds-heading">LED display</h1>
+        <span class="ds-label">Controls &nbsp; / &nbsp; 03</span>
+    </header>
+    <div class="controls">
+        <div>
+            <label class="ds-label" for="duration">Duration</label>
+            <output class="ds-display" id="duration" for="length tempo">8.00 s</output>
+            <small>Readout</small>
+        </div>
+        <div>
+            <label class="ds-label" for="length">Loop length</label>
+            <select class="ds-display ds-display--notch" id="length">
+                <option value="4">4 beats</option>
+                <option value="8">8 beats</option>
+                <option value="16" selected>16 beats</option>
+                <option value="32">32 beats</option>
+            </select>
+            <small>Selectable</small>
+        </div>
+        <div>
+            <label class="ds-label" for="tempo">Tempo (BPM)</label>
+            <ds-stepper>
+                <input class="ds-display" id="tempo" type="number" min="20" max="300" value="120" required>
+            </ds-stepper>
+            <small>Editable</small>
+        </div>
+    </div>
+    <p>Choose a loop length or enter a tempo from 20 to 300 BPM to update the duration.</p>
+</main>
+<script>
+    const beats = document.querySelector('#length');
+    const tempo = document.querySelector('#tempo');
+    const duration = document.querySelector('#duration');
+    function update() {
+        duration.value = tempo.validity.valid
+            ? (Number(beats.value) * 60 / tempo.valueAsNumber).toFixed(2) + ' s'
+            : '—';
+    }
+    beats.addEventListener('input', update);
+    tempo.addEventListener('input', update);
+    update();
+</script>
+</html>

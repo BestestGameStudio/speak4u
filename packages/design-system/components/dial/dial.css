@@ -1,0 +1,97 @@
+@import "../display/display.css";
+
+ds-dial {
+    display: grid;
+    justify-items: center;
+    gap: var(--ds-space-3);
+    width: var(--ds-dial-width, 13rem);
+    max-width: 100%;
+    min-width: 0;
+    position: relative;
+}
+ds-dial > select:disabled ~ .ds-dial-plate {
+    opacity: .5;
+    cursor: not-allowed;
+}
+.ds-dial-plate {
+    position: relative;
+    width: min(100%, var(--ds-dial-size, 12rem));
+    aspect-ratio: 1;
+    touch-action: none;
+    user-select: none;
+    cursor: grab;
+}
+.ds-dial-plate:active { cursor: grabbing; }
+.ds-dial-scale {
+    position: absolute;
+    inset: 0;
+    filter: drop-shadow(0 1px 1px #000);
+}
+.ds-dial-scale::before {
+    content: "";
+    position: absolute;
+    inset: 4%;
+    border-radius: 50%;
+    background: conic-gradient(from 225deg, #abb3bf80 270deg, transparent 270deg);
+    mask: radial-gradient(closest-side, transparent calc(100% - 1px), black 100%);
+}
+.ds-dial-scale i {
+    position: absolute;
+    inset: 0;
+}
+.ds-dial-scale i::before {
+    content: "";
+    display: block;
+    width: 3px;
+    height: 7%;
+    margin: 0 auto;
+    border-radius: 2px;
+    background: #b9c1cb;
+}
+.ds-dial-scale i.lit::before {
+    background: var(--ds-led);
+    box-shadow: var(--ds-glow);
+}
+.ds-dial-knob {
+    position: absolute;
+    inset: 14%;
+    border-radius: 50%;
+    background:
+        linear-gradient(155deg, #ffffff4a, transparent 40%, #0008),
+        repeating-conic-gradient(#121519 0 1deg, #60656c 1.5deg 2.5deg, #272b32 3deg 5deg);
+    box-shadow: 0 0 0 1px #080b0d, 0 0 0 4px #090c10, 0 1px 0 5px #ffffff24,
+        0 6px 7px 3px #0009, inset 0 1px #fff6;
+}
+.ds-dial-knob::before {
+    content: "";
+    position: absolute;
+    inset: 6%;
+    border-radius: 50%;
+    background:
+        repeating-radial-gradient(circle, #ffffff08 0 .5px, #0001 1px 1.5px, transparent 2px),
+        conic-gradient(from 25deg, #292e35, #525964 15%, #30353c 29%, #1e2228 43%,
+            #424952 61%, #292e34 75%, #565b64 87%, #292e35);
+    box-shadow: 0 -1px 1px #fff7, 0 2px 3px #000, inset 0 0 0 2px #171b20, inset 0 3px 2px #fff4;
+}
+.ds-dial-pointer {
+    position: absolute;
+    inset: 0;
+    transform: rotate(var(--angle));
+}
+.ds-dial-pointer::before {
+    content: "";
+    display: block;
+    margin: 10% auto 0;
+    width: 4%;
+    height: 25%;
+    border-radius: 2px;
+    background: var(--ds-led);
+    box-shadow: var(--ds-glow);
+}
+.is-empty .ds-dial-pointer { visibility: hidden; }
+@media (prefers-reduced-motion: no-preference) {
+    .ds-dial-pointer { transition: transform 110ms ease-out; }
+}
+@media (forced-colors: active) {
+    .ds-dial-plate { display: none; }
+}
