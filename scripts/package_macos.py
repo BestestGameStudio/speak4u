@@ -1,5 +1,6 @@
 """Build the Apple silicon WebKit host and its separately downloadable engine."""
 import gzip
+import os
 from hashlib import file_digest
 from pathlib import Path
 import platform
@@ -32,7 +33,7 @@ def bundle_media(runtime):
     destination = runtime / "bin"
     cellar = Path(capture("brew", "--cellar")).resolve()
     copied = {}
-    prefix = Path(capture("brew", "--prefix", "ffmpeg"))
+    prefix = Path(capture("brew", "--prefix", os.environ.get("FFMPEG_FORMULA", "ffmpeg")))
     pending = [(prefix / "bin" / tool).resolve(strict=True) for tool in ("ffmpeg", "ffprobe")]
     while pending:
         source = pending.pop()

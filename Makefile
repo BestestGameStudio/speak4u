@@ -53,7 +53,7 @@ build:
 	$(call quote,$(VENV)/bin/python) scripts/package_release.py
 
 test:
-	$(call quote,$(VENV)/bin/python) -m unittest discover -s tests
+	$(call quote,$(VENV)/bin/python) -m unittest discover -v -s tests
 	node --test tests/*.test.* packages/reactive-ui/test/reactive.test.js
 
 mac: build

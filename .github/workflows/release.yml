@@ -30,12 +30,22 @@ jobs:
       - name: Install dependencies
         run: |
           test "$(uname -m)" = arm64
-          brew list --versions ffmpeg >/dev/null || brew install ffmpeg
+          # FFmpeg 9.1 stalls during dubbing on the macOS 15 runner.
+          brew install ffmpeg@8
+          echo "$(brew --prefix ffmpeg@8)/bin" >> "$GITHUB_PATH"
+          echo "FFMPEG_FORMULA=ffmpeg@8" >> "$GITHUB_ENV"
           python -m pip install uv==0.11.32
           uv python install 3.14
           make setup
-      - name: Build, test and verify packaged app
-        run: make release
+      - name: Run Python and JavaScript tests
+        timeout-minutes: 4
+        run: |
+          ffmpeg -version
+          make test
+      - name: Build installer and engine
+        run: make mac
+      - name: Verify installer and engine
+        run: .venv/bin/python scripts/check_release.py
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: Speak4U-macos-arm64
