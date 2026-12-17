@@ -428,28 +428,32 @@ class Workspace:
                     destination = inside(self.output, stamp + "-evaluation")
                     args = ["evaluate", str(manifest), str(inside(self.runs, adapter)), str(destination)]
                 else:
-                    name = request.get("run", "")
-                    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", name):
-                        raise ValueError("Use letters, numbers, underscores or hyphens for the run name.")
-                    run = inside(self.runs, name)
-                    steps = request.get("steps")
-                    if type(steps) is not int or steps < 1:
-                        raise ValueError("Enter a positive number of steps.")
-                    args = ["train", str(manifest), str(run), "--steps", str(steps)]
-                    if action == "resume":
-                        if not selected:
-                            raise ValueError("Choose a checkpoint or saved adapter to resume from.")
-                        args.extend(["--resume", str(inside(self.runs, adapter))])
-                    else:
-                        model = request.get("model", SPARK_MODEL)
-                        if not isinstance(model, str) or model not in TRAINING_MODELS:
-                            raise ValueError("Choose a training base model.")
-                        args.extend(["--model", model])
-                    if run.exists():
-                        raise ValueError("Choose a new run name. Existing adapters stay available in the picker.")
+                    args = self.training_args(request, manifest, selected, adapter)
         else:
             raise ValueError("Unknown action.")
         return args, output
+
+    def training_args(self, request, manifest, selected=None, adapter=None):
+        name = request.get("run", "")
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", name):
+            raise ValueError("Use letters, numbers, underscores or hyphens for the run name.")
+        run = inside(self.runs, name)
+        steps = request.get("steps")
+        if type(steps) is not int or steps < 1:
+            raise ValueError("Enter a positive number of steps.")
+        args = ["train", str(manifest), str(run), "--steps", str(steps)]
+        if request["action"] == "resume":
+            if not selected:
+                raise ValueError("Choose a checkpoint or saved adapter to resume from.")
+            args.extend(["--resume", str(inside(self.runs, adapter))])
+        else:
+            model = request.get("model", SPARK_MODEL)
+            if not isinstance(model, str) or model not in TRAINING_MODELS:
+                raise ValueError("Choose a training base model.")
+            args.extend(["--model", model])
+        if run.exists():
+            raise ValueError("Choose a new run name. Existing adapters stay available in the picker.")
+        return args
 
     def start(self, request):
         with self.lock:
@@ -463,12 +467,7 @@ class Workspace:
                 executable_args, output = self.command(request)
                 executable = [sys.executable, "-u", "-m", "voiceu.cli", *executable_args]
                 dub_id = None
-            env = {**os.environ, "HF_HUB_DISABLE_TELEMETRY": "1"}
-            process = subprocess.Popen(
-                executable, cwd=self.root,
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                errors="replace", env=env, start_new_session=True,
-            )
+            process = self.launch(executable)
             self.process = process
             self.job = {
                 "id": uuid4().hex, "action": request["action"], "status": "running",
@@ -481,7 +480,15 @@ class Workspace:
                 self.reading_job = self.job
             Thread(target=self.read_job, args=(process,), daemon=True).start()
 
-    def read_job(self, process):
+    def launch(self, executable):
+        env = {**os.environ, "HF_HUB_DISABLE_TELEMETRY": "1"}
+        return subprocess.Popen(
+            executable, cwd=self.root,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            errors="replace", env=env, start_new_session=True,
+        )
+
+    def read_output(self, process):
         with process.stdout:
             for line in process.stdout:
                 line = line.strip()
@@ -507,7 +514,10 @@ class Workspace:
                         )
                     if match:
                         self.job["progress"] = [int(value) for value in match.groups()]
-        code = process.wait()
+        return process.wait()
+
+    def read_job(self, process):
+        code = self.read_output(process)
         with self.lock:
             stopping = self.job["status"] == "stopping"
             self.job["status"] = "stopped" if stopping else "done" if code == 0 else "failed"

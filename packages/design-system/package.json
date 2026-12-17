@@ -6,6 +6,8 @@
     "./styles/*.css": "./styles/*.css",
     "./button.css": "./components/button/button.css",
     "./display.css": "./components/display/display.css",
+    "./player.css": "./components/player/player.css",
+    "./player.js": "./components/player/player.js",
     "./progress.css": "./components/progress/progress.css",
     "./progress.js": "./components/progress/progress.js",
     "./stepper.js": "./components/display/stepper.js",

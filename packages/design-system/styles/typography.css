@@ -12,7 +12,15 @@
     font-display: swap;
 }
 
+@font-face {
+    font-family: "VT323";
+    src: url("../fonts/vt323-latin-400-normal.woff2") format("woff2");
+    font-weight: 400;
+    font-display: swap;
+}
+
 :root {
+    --ds-font-display: "VT323", var(--ds-font-mono);
     --ds-font-heading: "D-DIN", "DIN Alternate", var(--ds-font-label);
     --ds-font-label: "D-DIN Condensed", "DIN Condensed", "Bahnschrift SemiCondensed", "Bahnschrift",
         "Arial Narrow", "Roboto Condensed", "Liberation Sans Narrow", "DejaVu Sans Condensed", sans-serif;
@@ -36,7 +44,7 @@
 }
 
 .ds-readout {
-    font: 500 1.25rem/1.2 var(--ds-font-mono);
+    font: 400 1.5rem/1 var(--ds-font-display);
     font-variant-numeric: tabular-nums slashed-zero;
     font-variant-ligatures: none;
 }

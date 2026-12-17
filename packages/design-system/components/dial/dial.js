@@ -64,7 +64,7 @@ class DeviceDial extends HTMLElement {
             plate.addEventListener('wheel', e => this.#scroll(e), { signal, passive: false });
         }
         if (!select) return;
-        const options = [...select.options].filter(option => !option.matches(':disabled'));
+        const options = [...select.options].filter(option => !option.disabled && !option.closest('optgroup[disabled]'));
         if (options.length !== this.#options.length || options.some((o, i) => o !== this.#options[i])) {
             this.#options = options;
             const marks = options.map((_, i) => {

@@ -1,0 +1,100 @@
+"""Run preparation and fine-tuning as one local job, independent of the client."""
+from collections import deque
+import json
+from pathlib import Path
+import sys
+from threading import Thread
+from uuid import uuid4
+
+from . import AUDIO_EXTENSIONS
+from .models import SPARK_MODEL, TRAINING_MODELS
+from .web import Workspace, inside, recording_name
+
+
+def training_clips(manifest):
+    if not manifest.is_file() or manifest.is_symlink():
+        return 0
+    try:
+        rows = [json.loads(line) for line in manifest.read_text().splitlines() if line.strip()]
+        if all(Path(row["audio"]).is_file() and row["text"].strip() for row in rows):
+            return sum(row["split"] == "train" for row in rows)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return 0
+
+
+def catalogue(workspace):
+    folders = {}
+    for folder in sorted(workspace.recordings.iterdir() if workspace.recordings.exists() else []):
+        if not folder.is_dir() or folder.is_symlink() or folder.name.startswith("."):
+            continue
+        recordings = [p for p in folder.rglob("*") if p.suffix.lower() in AUDIO_EXTENSIONS and p.is_file()]
+        manifest = inside(workspace.data, folder.name) / "manifest.jsonl"
+        clips = training_clips(manifest)
+        folders[folder.name] = {
+            "files": len(recordings), "clips": clips, "manifest": manifest.exists(),
+            "changed": bool(clips and any(p.stat().st_mtime > manifest.stat().st_mtime for p in recordings)),
+        }
+    return {"folders": folders, "models": TRAINING_MODELS, "default": SPARK_MODEL,
+            "runs": [p.name for p in workspace.runs.glob("*")]}
+
+
+class TrainingWorkspace(Workspace):
+    def start(self, request):
+        if request.get("action") != "train":
+            raise ValueError("Expected a training request.")
+        replace = request.get("replaceClips", False)
+        if not isinstance(replace, bool):
+            raise ValueError("Specify whether to replace clips.")
+        with self.lock:
+            if self.process is not None:
+                raise ValueError("Wait for the current job to finish or stop it first.")
+            folder = recording_name(request.get("folder"), "folder")
+            source = self.recordings / folder
+            if source.is_symlink() or not source.is_dir():
+                raise ValueError("Choose a recordings folder.")
+            data = inside(self.data, folder)
+            manifest = data / "manifest.jsonl"
+            if manifest.is_symlink():
+                raise ValueError("Cannot use a linked manifest.")
+            train = self.training_args(request, manifest)
+            prepare = replace or not manifest.exists()
+            if not prepare and not training_clips(manifest):
+                raise ValueError("Check the transcripts or explicitly choose to replace the clips.")
+            args = ["prepare", "--", str(source), str(data)] if prepare else train
+            self.process = self._launch_stage(args)
+            self.job = {
+                "id": uuid4().hex, "action": "train", "stage": args[0], "status": "running",
+                "folder": folder, "run": request["run"], "steps": request["steps"],
+                "model": request.get("model", SPARK_MODEL), "progress": None,
+                "log": deque(maxlen=100), "output": None,
+            }
+            Thread(target=self._run, args=(manifest,), daemon=True).start()
+
+    def _launch_stage(self, args):
+        return self.launch([sys.executable, "-u", "-m", "voiceu.cli", *args])
+
+    def _run(self, manifest):
+        while True:
+            code = self.read_output(self.process)
+            # Stop and handoff share the same lock. No idle slot between processes.
+            with self.lock:
+                if self.job["status"] == "stopping":
+                    self.job["status"] = "stopped"
+                elif code:
+                    self.job["status"] = "failed"
+                elif self.job["stage"] == "prepare":
+                    try:
+                        if not training_clips(manifest):
+                            raise ValueError("Preparation produced no usable training clips.")
+                        self.process = self._launch_stage(self.training_args(self.job, manifest))
+                    except (OSError, ValueError) as error:
+                        self.job["log"].append(str(error))
+                        self.job["status"] = "failed"
+                    else:
+                        self.job.update(stage="train", progress=None)
+                        continue
+                else:
+                    self.job.update(status="done", output=f"runs/{self.job['run']}/final_adapter")
+                self.process = None
+                return

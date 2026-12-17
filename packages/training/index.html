@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Train a voice · Speak4U</title>
+<link rel="stylesheet" href="/design-system/styles/index.css">
+<link rel="stylesheet" href="/design-system/components/button/button.css">
+<link rel="stylesheet" href="/design-system/components/progress/progress.css">
+<link rel="stylesheet" href="/design-system/components/player/player.css">
+<link rel="stylesheet" href="/training/screen.css">
+<script defer src="/design-system/components/player/player.js"></script>
+<script defer src="/design-system/components/display/stepper.js"></script>
+<script defer src="/design-system/components/progress/progress.js"></script>
+<script type="module" src="/training/screen.js"></script>
+<main>
+    <header>
+        <h1 class="brand"><svg aria-hidden="true" width="32" height="26" viewBox="0 0 32 26"><path d="M2 11v4M8 5v16M14 2v22M20 9v8M26 6v14" stroke="var(--ds-accent)" stroke-width="3" stroke-linecap="round"/></svg> Speak4U</h1>
+    </header>
+    <form id="training">
+        <fieldset id="controls" disabled>
+            <section>
+                <h2 class="ds-label"><b>01</b> Add recordings</h2>
+                <div class="sources">
+                    <div id="source" class="ds-key-bank" role="group" aria-label="Recording source">
+                        <button type="button" class="ds-key" value="folder" aria-controls="saved" aria-pressed="true"><span>Saved folder</span></button>
+                        <button type="button" class="ds-key" value="files" aria-controls="files" aria-pressed="false"><span>Audio files</span></button>
+                        <button type="button" class="ds-key" value="mic" aria-controls="takes" aria-pressed="false"><span>Microphone</span></button>
+                    </div>
+                    <div class="source">
+                        <div id="saved">
+                            <label class="ds-label" for="folder">Recordings folder</label>
+                            <select id="folder" class="ds-display ds-display--notch"></select>
+                            <div class="counts">
+                                <div>
+                                    <label class="ds-label" for="recordings">Recordings</label>
+                                    <output id="recordings" class="ds-display" for="folder"></output>
+                                </div>
+                                <div>
+                                    <label class="ds-label" for="clips">Training clips</label>
+                                    <output id="clips" class="ds-display" for="folder"></output>
+                                </div>
+                            </div>
+                        </div>
+                        <div id="files" hidden>
+                            <input type="file" hidden multiple accept=".wav,.flac,.m4a,.mp3,.aif,.aiff,.ogg" id="picker">
+                            <div class="disc-slot" aria-hidden="true"></div>
+                            <button type="button" class="ds-button" id="browse" aria-label="Choose audio files" title="Choose audio files">
+                                <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                    <path d="M12 3 2 15h20L12 3ZM2 18h20v3H2z"/>
+                                </svg>
+                            </button>
+                        </div>
+                        <div id="takes" hidden>
+                            <ds-player>
+                                <select id="take" class="ds-display ds-display--notch" aria-label="Preview recording"></select>
+                                <div id="monitor" hidden>
+                                    <canvas id="wave" aria-hidden="true"></canvas>
+                                    <div class="time">
+                                        <span id="elapsed">0:00</span>
+                                        <progress id="position" max="30" value="0" aria-label="Recording time"></progress>
+                                        <span id="limit">0:30</span>
+                                    </div>
+                                </div>
+                                <button type="button" data-player-key id="record" aria-label="Record" title="Record" hidden></button>
+                                <audio id="player" controls preload="metadata"></audio>
+                            </ds-player>
+                            <p id="timer" role="alert" hidden></p>
+                        </div>
+                    </div>
+                </div>
+            </section>
+            <section>
+                <h2 class="ds-label"><b>02</b> Set up voice</h2>
+                <label for="voice" class="ds-label">Voice name</label>
+                <input class="ds-display" id="voice" maxlength="80" required placeholder="e.g. Alex">
+                <p id="destination"></p>
+                <details>
+                    <summary>Training settings</summary>
+                    <label class="ds-label" for="model">Base model</label>
+                    <select class="ds-display ds-display--notch" id="model"></select>
+                    <label class="ds-label" for="steps">Optimizer steps</label>
+                    <ds-stepper><input class="ds-display" id="steps" type="number" min="1" required value="200"></ds-stepper>
+                    <label id="rebuild" hidden><input type="checkbox" id="refresh"> Replace prepared clips and transcripts</label>
+                </details>
+                <p id="settings"></p>
+            </section>
+        </fieldset>
+        <footer>
+            <div class="line">
+                <div>
+                    <h2 class="ds-label"><b>03</b> Training</h2>
+                    <p id="message" role="status">Checking recordings…</p>
+                </div>
+                <button class="ds-button" disabled id="start">Start training</button>
+                <button class="ds-button" type="button" hidden id="stop">Stop</button>
+            </div>
+            <ds-progress>
+                <label class="ds-display" for="progress" id="stage" aria-live="polite">Idle</label>
+                <progress id="progress" max="100" value="0"></progress>
+            </ds-progress>
+            <details id="logs" hidden><summary>Job details</summary><pre id="log"></pre></details>
+        </footer>
+    </form>
+</main>
+</html>

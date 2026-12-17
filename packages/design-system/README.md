@@ -23,17 +23,21 @@ No JavaScript, build step, external font requests, or Reactive UI dependency is 
   `--ds-glow` with `box-shadow`. Pair a lit indicator with a visible status label.
 - **Typography** — Apply `.ds-heading`, `.ds-label`, `.ds-body`, or `.ds-readout`
   explicitly. Labels display uppercase. Keep case-sensitive units in readouts.
-  Headings use D-DIN Bold and labels use D-DIN Condensed Bold. Body text and
-  numeric readouts use system fonts.
+  Headings use D-DIN Bold and labels use D-DIN Condensed Bold. Readouts use
+  VT323 and body text uses system fonts.
 - **Spacing** — Each scale step is 0.25rem. Prefer named panel and control
   variables for consistent gaps and padding.
 
 ## Bundled fonts
 
-Keep `fonts/` alongside `styles/` when copying the package. The two WOFF2 files
+Keep `fonts/` alongside `styles/` when copying the package. The two D-DIN files
 are from [Datto’s D-DIN family](https://github.com/amcchord/datto-d-din).
 Include the [copyright notices and SIL Open Font License](fonts/OFL-1.1.txt)
 and [font log](fonts/FONTLOG.txt) when redistributing them.
+
+LED displays use the bundled [VT323 Latin 400](https://fontsource.org/fonts/vt323)
+from Fontsource 5.3.1. Include [its SIL Open Font License](fonts/VT323-OFL.txt)
+alongside the font when redistributing the package.
 
 ## Buttons
 
@@ -64,6 +68,20 @@ signal to the native button properties and detach the bindings on cleanup.
 const stopDisabled = bind(button, 'disabled', busy);
 const stopBusy = bind(button, 'ariaBusy', busy, String);
 const stopLabel = bind(button, 'textContent', busy, active => active ? 'Testing…' : 'Run test');
+```
+
+### Cassette keys
+
+Use a separate `ds-key-bank` with `ds-key` buttons for a flush left-edge
+selector. Leave space to the right for the stationary LEDs. The inner span
+moves while the button’s hit area stays fixed. The host sets `aria-pressed`
+to keep the active choice recessed after release.
+
+```html
+<div class="ds-key-bank" role="group" aria-label="Input">
+    <button type="button" class="ds-key" aria-pressed="true"><span>Line</span></button>
+    <button type="button" class="ds-key" aria-pressed="false"><span>Microphone</span></button>
+</div>
 ```
 
 ## LED display
@@ -166,3 +184,25 @@ Update the native progress element’s `value` directly or use Reactive UI’s
 bar height with `--ds-progress-height`. Omit `value` for indeterminate tasks.
 The native progress bar remains available without JavaScript, in forced colors
 and when the task has no known percentage.
+
+## Clip player
+
+Load the base styles, player stylesheet and deferred script. The player
+adds transport keys, a seek bar, elapsed and total time, mute and volume
+to a native audio element. The optional select shares the same LED panel.
+
+```html
+<link rel="stylesheet" href="./components/player/player.css">
+<script defer src="./components/player/player.js"></script>
+<ds-player>
+    <select class="ds-display ds-display--notch" aria-label="Clip">
+        <option>Take 01</option>
+        <option>Take 02</option>
+    </select>
+    <audio controls preload="metadata" src="take-01.wav"></audio>
+</ds-player>
+```
+
+The host owns clip selection. On change, set the audio element’s `src` to
+the selected recording and release any previous object URL. Keep native
+`controls` in the markup as a fallback. The component hides them on setup.
