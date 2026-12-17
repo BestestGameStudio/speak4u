@@ -37,6 +37,20 @@ class DubJobTests(TestCase):
         self.assertFalse(segments[0]["manualTiming"])
         self.assertEqual(voices["A"], str(self.model.resolve()))
 
+    def test_only_generated_lines_require_a_voice(self):
+        take = "a" * 32
+        (self.root / f"take-{take}.wav").touch()
+        recorded = {"start": 0, "end": 1, "text": "", "speaker": "A", "take": take}
+        lines, voices = validate_render({"segments": [recorded], "voices": {}}, self.video, self.runs)
+        self.assertEqual(lines[0]["take"], take)
+        self.assertFalse(voices)
+        generated = {**recorded, "start": 1, "end": 2, "text": "Hi", "useTake": False}
+        request = {"segments": [recorded, generated], "voices": {"A": str(self.model)}}
+        lines, _ = validate_render(request, self.video, self.runs)
+        self.assertNotIn("take", lines[1])
+        with self.assertRaises(ValueError):
+            validate_render({**request, "voices": {}}, self.video, self.runs)
+
     def test_manual_times_are_preserved_and_segments_sorted(self):
         request = {"segments":[
             {"start":1.0,"end":1.5,"text":"Second","speaker":"A","manualTiming":True},

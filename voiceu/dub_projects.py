@@ -1,13 +1,16 @@
 """Persistent editor drafts and safe lookup for local dubbing projects."""
 from __future__ import annotations
 
+import io
 import json
+import math
 import os
 import re
 import tempfile
+import wave
 from datetime import datetime, timezone
-import math
 from pathlib import Path
+from uuid import uuid4
 
 from .dub_job import duration as video_duration
 from .web import inside
@@ -25,6 +28,31 @@ def project_folder(workspace, project_id: str) -> Path:
             or folder.name != project_id):
         raise ValueError("Dubbing project not found.")
     return folder
+
+
+def take_path(folder: Path, take: str) -> Path:
+    if not isinstance(take, str) or not ID_PATTERN.fullmatch(take):
+        raise ValueError("Invalid recording ID.")
+    path = folder / f"take-{take}.wav"
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Recording missing. Record this line again.")
+    return path
+
+
+def save_take(workspace, project_id: str, data: bytes) -> str:
+    folder = project_folder(workspace, project_id)
+    try:
+        with wave.open(io.BytesIO(data), "rb") as wav:
+            rate, count = wav.getframerate(), wav.getnframes()
+            if (wav.getnchannels() != 1 or wav.getsampwidth() != 2 or not 8000 <= rate <= 192000
+                    or not 0 < count <= 300 * rate or len(wav.readframes(count)) != count * 2):
+                raise ValueError("Expected a mono PCM recording up to five minutes long.")
+    except (wave.Error, EOFError) as exc:
+        raise ValueError("Invalid WAV recording.") from exc
+    take = uuid4().hex
+    with (folder / f"take-{take}.wav").open("xb") as file:
+        file.write(data)
+    return take
 
 
 def source_path(workspace, project_id: str) -> Path:
@@ -117,6 +145,9 @@ def save_project(workspace, payload: dict) -> dict:
         if not isinstance(payload["segments"], list) or len(payload["segments"]) > 20_000:
             raise ValueError("Segments must be a list of at most 20,000 items.")
         current["segments"] = [_clean_segment(s) for s in payload["segments"]]
+        for segment in current["segments"]:
+            if "take" in segment:
+                take_path(folder, segment["take"])
     if "speakers" in payload:
         speakers = payload["speakers"]
         if (not isinstance(speakers, list) or len(speakers) > 100
@@ -156,7 +187,7 @@ def _clean_segment(segment):
     if not isinstance(segment, dict):
         raise ValueError("Invalid transcript segment.")
     clean = {}
-    for key in ("start", "end", "text", "speaker", "manualTiming"):
+    for key in ("start", "end", "text", "speaker", "manualTiming", "take", "useTake"):
         if key not in segment:
             continue
         value = segment[key]
@@ -170,8 +201,8 @@ def _clean_segment(segment):
         elif key == "speaker":
             if not isinstance(value, str) or len(value) > 80:
                 raise ValueError("Invalid segment speaker.")
-        elif key == "manualTiming" and not isinstance(value, bool):
-            raise ValueError("Invalid manual timing flag.")
+        elif key in ("manualTiming", "useTake") and not isinstance(value, bool):
+            raise ValueError(f"Invalid {key} flag.")
         clean[key] = value
     return clean
 

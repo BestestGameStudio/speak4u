@@ -26,7 +26,7 @@ def validate_render(request, video: Path, runs: Path):
     voices = request.get("voices")
     if not isinstance(segments, list) or not segments or len(segments) > MAX_DUB_SEGMENTS:
         raise ValueError("Add transcript segments before rendering.")
-    if not isinstance(voices, dict) or not voices:
+    if not isinstance(voices, dict):
         raise ValueError("Assign a saved voice to every speaker.")
     limit = duration(video)
     clean = []
@@ -43,14 +43,23 @@ def validate_render(request, video: Path, runs: Path):
         manual_timing = segment.get("manualTiming", False)
         if not isinstance(manual_timing, bool):
             raise ValueError("Manual timing must be true or false.")
-        if not isinstance(text, str) or not text.strip() or len(text) > 5000:
+        if not isinstance(segment.get("useTake", True), bool):
+            raise ValueError("Invalid recording selection.")
+        recorded = "take" in segment and segment.get("useTake", True)
+        if not isinstance(text, str) or (not recorded and not text.strip()) or len(text) > 5000:
             raise ValueError("Each transcript segment needs text up to 5,000 characters.")
         if not isinstance(speaker, str) or not speaker.strip() or len(speaker) > 80:
             raise ValueError("Each transcript segment needs a speaker.")
         speaker = speaker.strip()
-        speakers.add(speaker)
-        clean.append({"start": float(start), "end": float(end), "text": text.strip(), "speaker": speaker,
-                      "manualTiming": manual_timing})
+        row = {"start": float(start), "end": float(end), "text": text.strip(), "speaker": speaker,
+               "manualTiming": manual_timing}
+        if recorded:
+            from .dub_projects import take_path
+            take_path(video.parent, segment["take"])
+            row["take"] = segment["take"]
+        else:
+            speakers.add(speaker)
+        clean.append(row)
     clean.sort(key=lambda segment: segment["start"])
     for previous, current in zip(clean, clean[1:]):
         if current["start"] < previous["end"]:

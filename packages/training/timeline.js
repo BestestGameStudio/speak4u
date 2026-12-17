@@ -1,3 +1,5 @@
+import { createBooth, createTakePlayback } from './booth.js';
+
 const el = id => document.getElementById(id);
 const ms = seconds => Math.round(seconds * 1000) / 1000;
 const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
@@ -7,7 +9,7 @@ function timecode(seconds) {
     return Math.floor(ticks / 60000) + ':' + ((ticks % 60000) / 1000).toFixed(3).padStart(6, '0');
 }
 
-export function createTimeline({ preview, playWindow, cancelSamplePlayback, edit, redraw }) {
+export function createTimeline({ preview, playWindow, cancelSamplePlayback, projectId, originalOnly, edit, redraw }) {
     const view = el('timeline'), ruler = el('ruler'), lanes = el('lanes');
     const start = el('line-start'), end = el('line-end'), text = el('line-text');
     const speaker = el('line-speaker'), hint = el('timeline-hint');
@@ -94,12 +96,44 @@ export function createTimeline({ preview, playWindow, cancelSamplePlayback, edit
     el('zoom-out').onclick = () => setZoom(zoom / 2);
     el('zoom-fit').onclick = () => setZoom(1);
 
+    const isRecorded = line => !!line.take && line.useTake !== false;
+    const playback = createTakePlayback(preview, originalOnly, el('preview-warning'));
+    function refreshPlayback() {
+        playback.setLines(projectId(), lines.filter(isRecorded));
+    }
+    function voiceChanged() {
+        refreshPlayback();
+        select(selected);
+        position(selected);
+        edit();
+    }
+    const booth = createBooth(preview, projectId, voiceChanged);
+    el('line-record').onclick = () => {
+        const length = selected.end - selected.start;
+        if (!(length > 0 && selected.start >= 0 && selected.end <= duration)) {
+            hint.textContent = 'Fix this line’s start and end before recording.';
+            return;
+        }
+        if (length > 300) {
+            hint.textContent = 'Split lines longer than five minutes before recording.';
+            return;
+        }
+        cancelSamplePlayback();
+        booth(selected);
+    };
+    el('line-generated').onclick = () => {
+        if (!isRecorded(selected)) return;
+        selected.useTake = false;
+        voiceChanged();
+    };
+
     function position(line) {
         const clip = clips.get(line);
         const from = clamp(line.start || 0, 0, duration);
         const to = clamp(line.end || 0, from, duration);
         clip.style.left = 100 * from / duration + '%';
         clip.style.width = 100 * (to - from) / duration + '%';
+        clip.classList.toggle('recorded', isRecorded(line));
         clip.classList.toggle('invalid', !(line.end > line.start && line.start >= 0 && line.end <= duration));
         clip.title = line.speaker + ' · ' + timecode(from) + ' – ' + timecode(to) + ' · ' + line.text;
     }
@@ -115,6 +149,9 @@ export function createTimeline({ preview, playWindow, cancelSamplePlayback, edit
         el('line-editor').hidden = !line;
         if (!line) return;
         clips.get(line).setAttribute('aria-pressed', 'true');
+        el('line-record').ariaPressed = String(isRecorded(line));
+        el('line-generated').ariaPressed = String(!isRecorded(line));
+        el('line-record').textContent = line.take ? 'My recording' : 'Record myself';
         speaker.value = line.speaker;
         text.value = line.text;
         showTimes();
@@ -123,6 +160,7 @@ export function createTimeline({ preview, playWindow, cancelSamplePlayback, edit
     function draw(segments, speakers, length, preferred) {
         const fresh = lines !== segments;
         lines = segments;
+        refreshPlayback();
         duration = Number.isFinite(length) && length > 0 ? length : preview.duration;
         if (!Number.isFinite(duration) || duration <= 0) {
             duration = lines.reduce((max, line) => Math.max(max, line.end || 0), 1);
@@ -222,7 +260,7 @@ export function createTimeline({ preview, playWindow, cancelSamplePlayback, edit
         if (line.speaker !== speaker.value) {
             line.speaker = speaker.value;
             redraw();
-        } else if (moved) edit();
+        } else if (moved) { refreshPlayback(); edit(); }
     };
     view.onlostpointercapture = e => {
         if (drag?.id !== e.pointerId) return;
@@ -280,10 +318,12 @@ export function createTimeline({ preview, playWindow, cancelSamplePlayback, edit
         const fraction = (time - selected.start) / (selected.end - selected.start);
         const cut = clamp(Math.round(words.length * fraction), 1, words.length - 1);
         const next = {...selected, start: time, text: words.slice(cut).join(' '), manualTiming: true};
+        delete next.take;
+        delete next.useTake;
         Object.assign(selected, {end: time, text: words.slice(0, cut).join(' '), manualTiming: true});
         lines.splice(lines.indexOf(selected) + 1, 0, next);
         redraw(next);
         text.focus();
     };
-    return { draw };
+    return { draw, reset: () => playback.setLines(null, []) };
 }

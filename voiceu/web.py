@@ -628,6 +628,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(load_project(self.workspace, project_id))
             except (ValueError, OSError, json.JSONDecodeError, KeyError):
                 self.send_error(404)
+        elif target.path == "/api/dub/take":
+            from .dub_projects import project_folder, take_path
+            params = parse_qs(target.query)
+            try:
+                folder = project_folder(self.workspace, params["id"][0])
+                self.send_media(take_path(folder, params["take"][0]), "audio/wav")
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            except (KeyError, ValueError, OSError):
+                self.send_error(404)
         elif target.path == "/api/dub/source":
             project_id = parse_qs(target.query).get("id", [""])[0]
             try:
@@ -717,6 +727,18 @@ class Handler(BaseHTTPRequestHandler):
                 from .dub_projects import save_project
                 self.json(save_project(self.workspace, payload))
             except (ValueError, OSError, json.JSONDecodeError) as exc:
+                self.json({"error": str(exc)}, 400)
+            return
+        if target.path == "/api/dub/take":
+            from .dub_projects import save_take
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if not 0 < size <= 115_200_044:
+                    raise ValueError("Choose a recording up to five minutes long.")
+                project = parse_qs(target.query).get("id", [""])[0]
+                take = save_take(self.workspace, project, self.rfile.read(size))
+                self.json({"take": take}, 201)
+            except (ValueError, OSError) as exc:
                 self.json({"error": str(exc)}, 400)
             return
         if target.path == "/api/dub/upload":

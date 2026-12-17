@@ -23,15 +23,16 @@ export function recordingFile(samples, rate) {
                   {type: 'audio/wav'});
 }
 
-export async function capture(started, onPeak) {
+export async function capture(started, onPeak, {seconds = 30, minimum = 3, beforeStart} = {}) {
     const context = new AudioContext();
     let stream;
     try {
         await context.resume();
         await context.audioWorklet.addModule('/recorder-worklet.js');
         stream = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1}});
+        await beforeStart?.();
         const node = new AudioWorkletNode(context, 'voiceu-recorder', {
-            channelCount: 1, channelCountMode: 'explicit', processorOptions: {seconds: 30, peaks: true}
+            channelCount: 1, channelCountMode: 'explicit', processorOptions: {seconds, peaks: true}
         });
         const stop = () => node.port.postMessage('stop');
         const samples = await new Promise((resolve, reject) => {
@@ -44,7 +45,8 @@ export async function capture(started, onPeak) {
             context.createMediaStreamSource(stream).connect(node).connect(context.destination);
             started(stop);
         });
-        if (samples.length < 3 * context.sampleRate) throw new Error('Record at least 3 seconds and try again.');
+        if (!samples.length) throw new Error('No audio captured. Try again.');
+        if (samples.length < minimum * context.sampleRate) throw new Error('Record at least 3 seconds and try again.');
         return recordingFile(samples, context.sampleRate);
     } finally {
         stream?.getTracks().forEach(track => track.stop());

@@ -20,8 +20,27 @@ your inputs in place. Training and dubbing share a single job slot.
 Choose a video up to 512 MiB or open a saved project. For a new video, set
 the speaker count or leave it on Auto, optionally enter names and vocabulary,
 then select Analyze video. Review the transcript, adjust timings and assign
-a saved voice to each speaker. Edits save automatically. Render dubbed video
-replaces the soundtrack with dialogue in the downloaded MP4.
+a saved voice to each speaker who needs generated dialogue. Edits save
+automatically. Render dubbed video replaces the soundtrack with dialogue in the downloaded MP4.
+
+### Record your own dialogue
+
+Select a line and choose Record myself. Press Record to start a three-second
+countdown. Read the line while the muted video plays. Recording stops at the
+end of the line or when you press Stop. Each take can be up to five minutes.
+Preview take plays your audio against the picture. Use take saves the WAV
+in the local project. Cancel discards a new take.
+
+Play Timeline preview to hear saved takes in place of the original audio.
+All other parts of the video keep their original sound, including lines set
+to Generated. Play original and Play sample always use the source audio.
+This preview requires no render. The exported MP4 still uses only dubbed dialogue.
+
+Recorded lines have a red dot on the timeline. Choose My recording to preview
+or retake a line. Generated switches back to the speaker’s assigned voice and
+keeps the last take available. Rendering keeps the recording at its original
+speed and cuts it at the line’s end. Shorter recordings leave silence.
+Splitting a recorded line keeps its take on the first half only.
 
 ### Dialogue timeline
 

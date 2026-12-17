@@ -300,14 +300,15 @@ def _render(video, segments, voices, output, synthesize):
             text, speaker = segment["text"], segment["speaker"]
         except (KeyError, TypeError, ValueError) as exc:
             raise ValueError(f"Invalid dialogue segment {index}.") from exc
-        if start < 0 or end <= start or not isinstance(text, str) or not text.strip():
+        take = segment.get("take") if segment.get("useTake", True) else None
+        if start < 0 or end <= start or not isinstance(text, str) or (not take and not text.strip()):
             raise ValueError(f"Invalid dialogue segment {index}.")
         manual_timing = segment.get("manualTiming", False)
         if not isinstance(manual_timing, bool):
             raise ValueError(f"Dialogue segment {index} has invalid manual timing.")
-        if speaker not in voices:
+        if not take and speaker not in voices:
             raise ValueError(f"No saved voice model for speaker {speaker!r}.")
-        normalized.append((start, end, text.strip(), speaker, manual_timing))
+        normalized.append((start, end, text.strip(), speaker, manual_timing, take))
     normalized.sort(key=lambda item: item[0])
     for index, (previous, current) in enumerate(zip(normalized, normalized[1:])):
         if current[0] < previous[1]:
@@ -323,12 +324,27 @@ def _render(video, segments, voices, output, synthesize):
         root = Path(temporary)
         timeline = np.zeros(int(np.ceil(duration * rate)), dtype=np.float32)
         groups = {}
-        for index, row in enumerate(normalized):
-            adapter = str(Path(voices[row[3]]))
-            groups.setdefault(adapter, []).append((index, row))
         completed = 0
+        for index, row in enumerate(normalized):
+            start, end, _, speaker, _, take = row
+            if take:
+                from .dub_projects import take_path
+                recording = take_path(video.parent, take)
+                # Keep the actor's pauses and speed. A shorter take leaves silence.
+                audio, source_rate = sf.read(recording, dtype="float32")
+                if source_rate != rate:
+                    from scipy.signal import resample_poly
+                    audio = resample_poly(audio, rate, source_rate)
+                begin = round(start * rate)
+                stop = min(round(end * rate), begin + len(audio))
+                timeline[begin:stop] += audio[:stop - begin]
+                completed += 1
+                print(f"Dubbing line {completed}/{len(normalized)}", flush=True)
+                continue
+            adapter = str(Path(voices[speaker]))
+            groups.setdefault(adapter, []).append((index, row))
         for adapter, rows in groups.items():
-            for index, (start, end, text, speaker, manual_timing) in rows:
+            for index, (start, end, text, speaker, manual_timing, _) in rows:
                 generated = root / f"{index}.wav"
                 recognized_words = synthesize(Path(adapter), text, generated)
                 audio, source_rate = sf.read(generated, dtype="float32")
@@ -402,7 +418,7 @@ def render(video: Path, segments: list[dict], voices: dict, output: Path):
     """Dub dialogue into ``video`` and write an H.264-compatible MP4 audio track.
 
     ``voices`` maps each segment speaker to a saved VoiceU adapter directory.
-    Each segment is time-stretched to fit its start/end interval.
+    Recorded takes play at their original speed within the line interval.
     """
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         raise RuntimeError("Install ffmpeg and ffprobe to render dubbed video.")

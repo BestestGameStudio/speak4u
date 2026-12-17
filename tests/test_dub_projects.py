@@ -1,4 +1,6 @@
+import io
 import json
+import wave
 import subprocess
 import unittest
 from pathlib import Path
@@ -6,7 +8,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from shutil import which
 
-from voiceu.dub_projects import list_projects, load_project, save_project, source_path
+from voiceu.dub_projects import list_projects, load_project, save_project, save_take, source_path, take_path
 
 
 @unittest.skipUnless(which("ffmpeg") and which("ffprobe"), "needs ffmpeg")
@@ -62,6 +64,23 @@ class DubProjectsTest(unittest.TestCase):
         self.assertIn("T", rows[0]["updated"])
         (self.folder / "transcript.json").unlink()
         self.assertEqual(list_projects(self.workspace), [])
+
+    def test_take_survives_switching_back_to_generated(self):
+        data = io.BytesIO()
+        with wave.open(data, "wb") as wav:
+            wav.setparams((1, 2, 16000, 0, "NONE", ""))
+            wav.writeframes(bytes(3200))
+        take = save_take(self.workspace, self.project_id, data.getvalue())
+        self.assertEqual(take_path(self.folder, take).read_bytes(), data.getvalue())
+        for enabled in [True, False]:
+            line = {"start": 0, "end": 1, "text": "Hi", "speaker": "A", "take": take, "useTake": enabled}
+            save_project(self.workspace, {"id": self.project_id, "segments": [line]})
+            self.assertEqual(load_project(self.workspace, self.project_id)["segments"], [line])
+        with self.assertRaises(ValueError):
+            save_take(self.workspace, self.project_id, b"invalid")
+        for invalid in ["../source", "b" * 32]:
+            with self.assertRaises(ValueError):
+                save_project(self.workspace, {"id": self.project_id, "segments": [{"take": invalid}]})
 
     def test_rejects_path_traversal_and_bad_partial_segment(self):
         with self.assertRaises(ValueError):

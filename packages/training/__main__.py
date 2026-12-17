@@ -32,14 +32,14 @@ class TrainingHandler(Handler):
         if route in (
             "/api/job", "/recorder-worklet.js", "/dub.js", "/api/inventory",
             "/api/dub/projects", "/api/dub/project", "/api/dub/source",
-            "/api/dub/transcript", "/api/dub/video",
+            "/api/dub/transcript", "/api/dub/video", "/api/dub/take",
         ):
             return super().do_GET()
         self.send_error(404)
 
     def do_POST(self):
         if urlsplit(self.path).path not in (
-            "/api/recordings", "/api/jobs", "/api/stop", "/api/dub/upload", "/api/dub/project",
+            "/api/recordings", "/api/jobs", "/api/stop", "/api/dub/upload", "/api/dub/project", "/api/dub/take",
         ):
             return self.send_error(404)
         super().do_POST()

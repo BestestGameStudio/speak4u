@@ -113,6 +113,27 @@ class DubRenderTests(TestCase):
         self.assertLessEqual(len(compact), 1140)
         self.assertAlmostEqual(float(np.max(compact)), 0.2)
 
+    def test_recorded_line_preserves_onset_and_stops_at_clip_end(self):
+        import subprocess
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            video, output = root / "source.mp4", root / "dubbed.mp4"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                            "color=c=black:s=160x120:d=2", "-c:v", "libx264", str(video)], check=True)
+            take = "a" * 32
+            tone = np.sin(2 * np.pi * 440 * np.arange(16000) / 16000) * 0.2
+            tone[:4000] = 0
+            sf.write(root / f"take-{take}.wav", tone, 16000)
+            line = {"start": .5, "end": 1, "speaker": "A", "text": "", "take": take}
+            _render(video, [line], {}, output, self.fail)
+            decoded = root / "decoded.wav"
+            subprocess.run(["ffmpeg", "-v", "error", "-i", str(output), "-vn", "-ar", "16000",
+                            str(decoded)], check=True)
+            audio, _ = sf.read(decoded)
+            self.assertLess(np.max(np.abs(audio[:11200])), .01)
+            self.assertGreater(np.max(np.abs(audio[12800:15200])), .1)
+            self.assertLess(np.max(np.abs(audio[16800:])), .01)
+
     def test_real_video_render_aligns_voice_and_replaces_audio(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

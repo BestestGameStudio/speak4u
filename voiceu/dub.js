@@ -125,6 +125,7 @@ export function createDub({ createTimeline, follow, decorate = () => {}, onBusy 
     const validTiming = updateValidation();
     $('dub-render').disabled = disabled || !uploadId || !activeSpeakers().length || !validTiming;
   }
+  function recorded(line) { return line.take && line.useTake !== false; }
   function activeSpeakers() {
     return [...new Set(segments.map(segment => segment.speaker).filter(speaker => speakers.includes(speaker)))];
   }
@@ -178,7 +179,7 @@ export function createDub({ createTimeline, follow, decorate = () => {}, onBusy 
     decorate(host);
   }
   const timeline = createTimeline?.({
-    preview, playWindow, cancelSamplePlayback,
+    preview, playWindow, cancelSamplePlayback, projectId: () => uploadId, originalOnly: () => !!sampleStop,
     edit() { updateValidation(); changed(); },
     redraw(selected) { renderSpeakers(); drawSegments(selected); changed(); }
   });
@@ -257,7 +258,7 @@ export function createDub({ createTimeline, follow, decorate = () => {}, onBusy 
       const start = parseTime(segment.start), end = parseTime(segment.end);
       if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) messages.push(`Line ${index + 1} needs a valid start and an end after it.`);
       else if (Number.isFinite(duration) && end > duration) messages.push(`Line ${index + 1} ends past the video duration (${duration.toFixed(3)} s).`);
-      if (!String(segment.text || '').trim()) messages.push(`Line ${index + 1} needs transcript text.`);
+      if (!recorded(segment) && !String(segment.text || '').trim()) messages.push(`Line ${index + 1} needs transcript text.`);
       if (index && Number.isFinite(start) && start < parseTime(ordered[index - 1].end)) messages.push(`Line ${index + 1} overlaps the previous line. Adjust the times so lines do not overlap.`);
     });
     const target = $('dub-validation'); target.textContent = [...new Set(messages)].join(' '); target.hidden = messages.length === 0;
@@ -269,6 +270,7 @@ export function createDub({ createTimeline, follow, decorate = () => {}, onBusy 
     const player = $('dub-preview');
     if (sampleStop) { player.removeEventListener('timeupdate', sampleStop); sampleStop = null; }
   }
+  preview.addEventListener('pause', cancelSamplePlayback);
   function playWindow(segment, maxDuration = Infinity) {
     cancelSamplePlayback();
     const player = $('dub-preview');
@@ -306,7 +308,8 @@ export function createDub({ createTimeline, follow, decorate = () => {}, onBusy 
     uploadId = ''; segments = []; speakers = []; assignments = Object.create(null); videoDuration = NaN;
     $('dub-editor').hidden = true; $('dub-output').hidden = true;
     cancelSamplePlayback();
-    if (!timeline) $('dub-segments').replaceChildren();
+    if (timeline) timeline.reset();
+    else $('dub-segments').replaceChildren();
     $('dub-speakers').replaceChildren();
     $('dub-player').removeAttribute('src'); $('dub-player').load();
   }
@@ -374,6 +377,7 @@ export function createDub({ createTimeline, follow, decorate = () => {}, onBusy 
       editVersion = savedVersion = 0;
       changed();
       if (!segments.length) status('No dialogue was detected. Try another video.');
+      else if (timeline) status('Select a line to record your voice or assign a generated voice below.');
       else if (!voices.some(item => !item.hidden)) status('Transcript ready, but no saved voices are available. Save a voice, then reload this page.');
       else status('Transcript ready. Assign a saved voice to each speaker.');
       state(false);
@@ -385,6 +389,7 @@ export function createDub({ createTimeline, follow, decorate = () => {}, onBusy 
     if (!used.length) { status('Assign a speaker to at least one dialogue segment.'); return; }
     const mapped = Object.create(null);
     for (const speaker of used) {
+      if (!segments.some(line => line.speaker === speaker && !recorded(line))) continue;
       if (!assignments[speaker]) { status(`Choose a saved voice for ${speaker}.`); return; }
       mapped[speaker] = assignments[speaker];
     }
@@ -423,7 +428,7 @@ export function createDub({ createTimeline, follow, decorate = () => {}, onBusy 
         await openProject(finished.dubId);
         if ($('dub-editor').hidden) return;
         if (finished.action === 'dub-render') showVideo(finished.dubId);
-        else status('Transcript ready. Assign a saved voice to each speaker.');
+        else status('Select a line to record your voice or assign a generated voice below.');
       } catch (error) { status(error.message); }
       finally { state(false); }
     }
