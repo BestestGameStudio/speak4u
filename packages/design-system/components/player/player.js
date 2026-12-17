@@ -18,9 +18,21 @@ function clock(seconds) {
 class MediaPlayer extends HTMLElement {
     #events;
     #panel;
+    #media;
+
+    // Streamed audio can expose the same transport interface as a media element.
+    set media(value) {
+        this.#detach();
+        this.#media = value;
+        if (this.isConnected) this.#connect();
+    }
 
     connectedCallback() {
-        const media = this.querySelector('audio, video');
+        this.#connect();
+    }
+
+    #connect() {
+        const media = this.#media || this.querySelector('audio, video');
         if (!media) return;
         this.#events = new AbortController();
         const { signal } = this.#events;
@@ -62,7 +74,12 @@ class MediaPlayer extends HTMLElement {
         const extraKey = this.querySelector(':scope > button[data-player-key]');
         if (extraKey) keys.append(extraKey);
         const jump = time => { media.currentTime = Math.max(0, Math.min(time, media.duration)); };
-        key('back', 'Back 5 seconds', () => jump(media.currentTime - 5));
+        const skip = Number(this.getAttribute('skip-seconds')) || 5;
+        const skipKey = (name, label, delta) => {
+            key(name, label + ' ' + skip + ' seconds', () => jump(media.currentTime + delta));
+            if (this.hasAttribute('skip-seconds')) keys.lastElementChild.dataset.skip = (delta < 0 ? '−' : '+') + skip;
+        };
+        skipKey('back', 'Back', -skip);
         const togglePlayback = async () => {
             if (!media.paused) return media.pause();
             error.textContent = '';
@@ -72,8 +89,12 @@ class MediaPlayer extends HTMLElement {
             }
         };
         const play = key('play', 'Play', togglePlayback);
-        key('stop', 'Stop playback', () => { media.pause(); jump(0); });
-        key('forward', 'Forward 5 seconds', () => jump(media.currentTime + 5));
+        key('stop', 'Stop playback', () => {
+            if (media.stop) return media.stop();
+            media.pause();
+            jump(0);
+        });
+        skipKey('forward', 'Forward', skip);
         const mute = key('sound', 'Mute', () => {
             if (!media.volume) {
                 media.volume = 1;
@@ -149,11 +170,15 @@ class MediaPlayer extends HTMLElement {
     }
 
     disconnectedCallback() {
+        this.#detach();
+    }
+
+    #detach() {
         this.#events?.abort();
         const extraKey = this.#panel?.querySelector('[data-player-key]');
         if (extraKey) this.append(extraKey);
         this.#panel?.remove();
-        this.querySelector('audio, video')?.pause();
+        (this.#media || this.querySelector('audio, video'))?.pause();
     }
 }
 

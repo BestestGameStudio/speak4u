@@ -4,11 +4,27 @@ from time import sleep
 from unittest.mock import Mock, patch
 import json
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 import unittest
 
 from voiceu.training import TrainingWorkspace, catalogue
 from voiceu.models import SPARK_MODEL
+
+
+class TrainingAssetsTest(unittest.TestCase):
+    def test_modules_added_after_startup_are_served(self):
+        from packages.training.__main__ import ROOT, TrainingHandler
+
+        handler = Mock(host="localhost", headers={"Host": "localhost"})
+        with NamedTemporaryFile(dir=ROOT, suffix=".js") as module:
+            module.write(b"export default true")
+            module.flush()
+            handler.path = "/training/" + Path(module.name).name
+            TrainingHandler.do_GET(handler)
+            handler.respond.assert_called_once_with(200, b"export default true", "text/javascript")
+            handler.path = "/training/../training/" + Path(module.name).name
+            TrainingHandler.do_GET(handler)
+            handler.send_error.assert_called_once_with(404)
 
 
 class TrainingScreenTest(unittest.TestCase):
@@ -42,9 +58,29 @@ class TrainingScreenTest(unittest.TestCase):
         self.assertTrue(info["manifest"])
         self.assertEqual(info["clips"], 0)
 
+    def test_preview_only_serves_listed_references_and_saved_qwen_audio(self):
+        workspace = self.workspace
+        workspace.references.mkdir()
+        clip = workspace.references / "sample.wav"
+        clip.touch()
+        self.assertEqual(workspace.reference_audio("uploaded/sample.wav"), clip)
+        adapter = workspace.runs / "Alex" / "final_adapter"
+        adapter.mkdir(parents=True)
+        (adapter / "adapters.safetensors").touch()
+        (adapter / "adapter_config.json").write_text('{"base_family":"qwen3_tts"}')
+        (adapter / "reference.wav").touch()
+        (adapter / "reference.txt").write_text("Hello")
+        key = "saved/Alex/final_adapter"
+        self.assertEqual(workspace.reference_audio(key), adapter / "reference.wav")
+        (adapter / "bound_reference.wav").touch()
+        self.assertEqual(workspace.reference_audio(key), adapter / "bound_reference.wav")
+        for invalid in ("uploaded/../references/sample.wav", key + "/reference.txt", "uploaded/missing.wav"):
+            with self.assertRaises(ValueError):
+                workspace.reference_audio(invalid)
+
     def test_unrelated_jobs_rejected(self):
         with self.assertRaises(ValueError):
-            self.workspace.start({"action": "speak"})
+            self.workspace.start({"action": "bind-voice"})
 
 
 class TrainingJobTest(unittest.TestCase):
@@ -81,6 +117,49 @@ class TrainingJobTest(unittest.TestCase):
                 return job
             sleep(.01)
         self.fail(f"Expected {fields}, got {job}")
+
+    def test_reading_streams_page_indices_and_stop_targets_the_reader(self):
+        adapter = self.workspace.runs / "Alex" / "final_adapter"
+        adapter.mkdir(parents=True)
+        (adapter / "adapters.safetensors").touch()
+        (adapter / "adapter_config.json").write_text("{}")
+        (adapter / "speaker_tokens.json").write_text("[]")
+        self.prepare.stdout = StringIO("Passage 1/2 0 1.5\nPassage 2/2 2 2.0\n")
+        self.workspace.start({"action": "listen", "adapter": "Alex/final_adapter", "book": "Example",
+                              "titles": ["Page 5", "Page 6", "Page 7"], "sections": ["Start.", "", "End."]})
+        self.addCleanup(self.workspace.reading_cache.cleanup)
+        self.addCleanup(self.workspace.reading.cleanup)
+        job = self.wait_for(progress=[2, 2])
+        self.assertEqual(job["clips"], [[0, 1.5], [2, 2.0]])
+        args = self.workspace.launch.call_args.args[0]
+        plan = Path(args[args.index("narrate") + 1])
+        self.assertEqual(json.loads(plan.read_text())["sections"], ["Start.", "", "End."])
+        self.assertNotIn("--export", args)
+        with patch("voiceu.web.os.killpg") as interrupt:
+            self.workspace.stop("older-job")
+            interrupt.assert_not_called()
+            self.workspace.stop(job["id"])
+            interrupt.assert_called_once()
+        self.prepare.finish.set()
+        self.wait_for(status="stopped")
+
+    def test_generation_uses_selected_model_and_clip_in_shared_job_slot(self):
+        adapter = self.workspace.runs / "Style" / "final_adapter"
+        adapter.mkdir(parents=True)
+        (adapter / "adapters.safetensors").touch()
+        (adapter / "adapter_config.json").write_text("{}")
+        self.workspace.start({"action": "speak", "text": "Try this", "adapter": "Style/final_adapter",
+                              "reference": "recordings/Alex/take.wav", "referenceText": "Hello"})
+        args = self.workspace.launch.call_args.args[0]
+        self.assertEqual(args[args.index("speak"):-1], [
+            "speak", "--adapter", str(adapter), "--reference", str(self.workspace.recordings / "Alex/take.wav"),
+            "--reference-text=Hello", "--", "Try this",
+        ])
+        with self.assertRaisesRegex(ValueError, "current job"):
+            self.workspace.start(self.request)
+        self.prepare.finish.set()
+        result = self.wait_for(status="done")
+        self.assertEqual(self.workspace.output / result["output"], Path(args[-1]))
 
     def test_dubbing_shares_the_training_job_slot(self):
         dub_id = "a" * 32

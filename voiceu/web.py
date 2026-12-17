@@ -358,7 +358,8 @@ class Workspace:
                 self.reading.cleanup()
             self.reading = TemporaryDirectory(prefix="voiceu-reading-")
             plan = Path(self.reading.name) / "sections.json"
-            plan.write_text(json.dumps(dict(sections=sections, titles=titles, book=book)), encoding="utf-8")
+            plan.write_text(json.dumps(dict(sections=sections, titles=titles, book=book,
+                                            highlight=request.get("highlight") is True)), encoding="utf-8")
             return ["narrate", str(plan), "--cache", self.reading_cache.name, *adapter_args, *options], output
         if action == "sing":
             from .singing import read_score
@@ -497,10 +498,13 @@ class Workspace:
                 with self.lock:
                     self.job["log"].append(line[-1200:])
                     if self.job["action"] == "listen":
-                        match = re.fullmatch(r"Passage (\d+)/(\d+) (\d+) ([0-9.]+)", line)
+                        match = re.fullmatch(r"Passage (\d+)/(\d+) (\d+) ([0-9.]+)(?: (\d+) (\d+))?", line)
                         if match:
-                            done, total, section, duration = match.groups()
-                            self.job["clips"].append([int(section), float(duration)])
+                            done, total, section, duration, start, end = match.groups()
+                            clip = [int(section), float(duration)]
+                            if start is not None:
+                                clip.extend([int(start), int(end)])
+                            self.job["clips"].append(clip)
                             self.job["progress"] = [int(done), int(total)]
                         continue
                     if self.job["action"] == "evaluate" and not line.startswith("Evaluating clip "):
@@ -532,8 +536,10 @@ class Workspace:
                 result["files"] = self.files(inside(self.output, result["output"]), "*.mp3")
             return result
 
-    def stop(self):
+    def stop(self, job_id=None):
         with self.lock:
+            if job_id is not None and (not self.job or self.job["id"] != job_id):
+                return
             if self.process is not None and self.job["status"] != "stopping":
                 try:
                     os.killpg(self.process.pid, signal.SIGINT)
@@ -712,6 +718,10 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
+    def open_book(self, data):
+        from .books import extract
+        return extract(data)
+
     def do_POST(self):
         if (self.headers.get("Host") != self.host
                 or self.headers.get("Origin") != f"http://{self.host}"):
@@ -771,13 +781,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.json({"error": str(exc)}, 400)
             return
         if target.path == "/api/book":
-            from .books import MAX_BOOK, extract
+            from .books import MAX_BOOK
 
             try:
                 size = int(self.headers.get("Content-Length", 0))
                 if not 0 < size <= MAX_BOOK:
                     raise ValueError("Choose a book up to 100 MB.")
-                sections = extract(self.rfile.read(size))
+                sections = self.open_book(self.rfile.read(size))
             except ValueError as exc:
                 self.json({"error": str(exc)}, 400)
             except Exception:
@@ -808,7 +818,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(403)
             return
         if self.path == "/api/stop":
-            self.workspace.stop()
+            self.workspace.stop(self.headers.get("If-Match"))
             self.json(self.workspace.status())
             return
         if self.path != "/api/jobs":

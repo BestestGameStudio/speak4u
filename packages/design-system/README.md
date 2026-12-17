@@ -208,3 +208,9 @@ The fullscreen key keeps the transport controls visible where supported.
 The host owns clip selection. On change, set the audio element’s `src` to
 the selected recording and release any previous object URL. Keep native
 `controls` in the markup as a fallback. The component hides them on setup.
+
+Set `skip-seconds="10"` on `ds-player` to label the skip keys and jump ten
+seconds. Without it the keys jump five seconds. For a streamed timeline, assign
+an EventTarget to the player's `media` property with the usual media time,
+duration, volume, mute, play/pause properties and events. An optional `stop()`
+method handles the Stop key.

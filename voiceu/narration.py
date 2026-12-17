@@ -119,18 +119,41 @@ def _trim_cache(cache, budget=512 * 1024 * 1024):
             path.unlink()
 
 
+def passage_ranges(sections, parts):
+    """Match ordered phrases back to source words across heading and hyphen cleanup."""
+    from .spark_reading import _clean
+
+    def length(text):
+        return len("".join(_clean(text).split()).replace(":", ""))
+
+    previous = None
+    for section, phrase, _ in parts:
+        if section != previous:
+            previous = section
+            words = sections[section].split()
+            end = 0
+        start = end
+        remaining = length(phrase)
+        while end < len(words) and (remaining > 0 or end == start):
+            remaining -= length(words[end])
+            end += 1
+        yield start, end
+
+
 def render(args, load, synthesize, selected_base):
     plan = Path(args.plan)
     data = json.loads(plan.read_text(encoding="utf-8"))
+    highlight = data.get("highlight", False)
     if selected_base[1] == "spark":
         from .spark_reading import spark_passages
 
         pdf = all(re.fullmatch(r"Page [0-9]+", title) for title in data["titles"])
-        parts = list(spark_passages(data["sections"], pdf=pdf, split=args.split))
+        parts = list(spark_passages(data["sections"], pdf=pdf, split=args.split or highlight))
     else:
         parts = [(section, text, None) for section, text in passages(data["sections"])]
     if not parts:
         raise ValueError("No readable text in this range.")
+    ranges = passage_ranges(data["sections"], parts)
     cache = Path(args.cache)
     adapter = Path(args.adapter)
     identity = [(str(path), path.stat().st_size, path.stat().st_mtime_ns)
@@ -149,7 +172,8 @@ def render(args, load, synthesize, selected_base):
         for i, path in enumerate(_ordered_audio(args, parts, voice, load, synthesize, pool)):
             section = parts[i][0]
             info = sf.info(path)
-            print(f"Passage {i+1}/{len(parts)} {section} {info.duration}", flush=True)
+            span = " %d %d" % next(ranges) if highlight else ""
+            print(f"Passage {i+1}/{len(parts)} {section} {info.duration}{span}", flush=True)
             if not args.export:
                 continue
             if stream is None:

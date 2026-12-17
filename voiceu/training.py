@@ -7,8 +7,9 @@ from threading import Thread
 from uuid import uuid4
 
 from . import AUDIO_EXTENSIONS
+from .book_preview import BookPreview
 from .models import SPARK_MODEL, TRAINING_MODELS
-from .web import Workspace, inside, recording_name
+from .web import Workspace, inside, recording_name, saved_voice_files
 
 
 def training_clips(manifest):
@@ -40,11 +41,30 @@ def catalogue(workspace):
 
 
 class TrainingWorkspace(Workspace):
+    def __init__(self, root):
+        super().__init__(root)
+        self.books = BookPreview()
+
+    def reference_audio(self, key):
+        inventory = self.inventory()
+        if key.startswith("saved/"):
+            adapter = key.removeprefix("saved/")
+            if any(a["path"] == adapter and a["family"] == "qwen3_tts" and a["hasVoice"]
+                   for a in inventory["adapters"]):
+                directory = inside(self.runs, adapter)
+                files = saved_voice_files(directory, "qwen3_tts")
+                if files:
+                    return inside(directory, files[0])
+        elif any(item["path"] == key for item in inventory["references"]):
+            kind, name = key.split("/", 1)
+            return inside(self.reference_roots[kind], name)
+        raise ValueError("Choose a reference WAV from the list.")
+
     def start(self, request):
-        if request.get("action") in {"dub-analyze", "dub-render"}:
+        if request.get("action") in {"dub-analyze", "dub-render", "speak", "listen"}:
             return super().start(request)
         if request.get("action") != "train":
-            raise ValueError("Expected a training request.")
+            raise ValueError("Unsupported job.")
         replace = request.get("replaceClips", False)
         if not isinstance(replace, bool):
             raise ValueError("Specify whether to replace clips.")

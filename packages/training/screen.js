@@ -1,3 +1,5 @@
+import { setupReader } from './reader.js';
+import { setupGeneration } from './generation.js';
 import { signal } from '/reactive-ui/signal.js';
 import { bind } from '/reactive-ui/bind.js';
 import * as engine from './engine.js';
@@ -5,18 +7,35 @@ import { capture } from './microphone.js';
 
 const el = id => document.getElementById(id);
 const mode = el('mode');
-let dub, dubbing = false;
+let dub, loadingVoices, dubbing = false;
+
+const lockMode = value => { mode.disabled = value; };
+const generation = setupGeneration(lockMode);
+const reader = setupReader(lockMode);
+
+function blockPlayback(reason) {
+    generation.block(reason);
+    reader.block(reason);
+}
 
 function showMode() {
     const isDub = mode.value === 'dub';
-    el('training').hidden = isDub;
+    const isGeneration = mode.value === 'generation';
+    const isListen = mode.value === 'listen';
+    el('training').hidden = mode.value !== 'training';
+    el('listen').hidden = !isListen;
+    if (isListen) reader.load();
+    el('generation').hidden = !isGeneration;
+    if (isGeneration) loadingVoices = generation.load();
     el('dub-panel').hidden = !isDub;
-    document.title = isDub ? 'Dub a video · Speak4U' : 'Train a voice · Speak4U';
+    const titles = {training: 'Train a voice', generation: 'Generate speech', listen: 'Listen', dub: 'Dub a video'};
+    document.title = titles[mode.value] + ' · Speak4U';
     document.querySelectorAll('main > [hidden] :is(audio, video)').forEach(media => media.pause());
     if (isDub && !dub) {
         dub = import('./dub.js').then(({ setupDub }) => setupDub(value => {
             if (dubbing === value) return;
             dubbing = value;
+            blockPlayback(value ? 'Wait for dubbing to finish.' : '');
             update();
         }, showLog)).catch(error => {
             dub = null;
@@ -261,6 +280,9 @@ el('record').onclick = async () => {
 
 function lock(value) {
     busy = value;
+    blockPlayback(value ? 'Wait for training to finish.' : '');
+    if (!busy && mode.value === 'listen') reader.load();
+    if (!busy && mode.value === 'generation') generation.load();
     el('controls').disabled = value;
     el('dub-panel').disabled = value;
     el('dub-blocked').hidden = !value;
@@ -376,7 +398,22 @@ try {
     const job = await engine.status();
     mode.disabled = false;
     const active = job && ['running','stopping'].includes(job.status);
-    if (job?.dubId) {
+    if (job?.action === 'listen') {
+        lock(false);
+        if (active) {
+            mode.value = 'listen';
+            mode.dispatchEvent(new Event('change'));
+            reader.reconnect(job);
+        }
+    } else if (job?.action === 'speak') {
+        lock(false);
+        if (active || job.status === 'done') {
+            mode.value = 'generation';
+            mode.dispatchEvent(new Event('change'));
+            await loadingVoices;
+            await generation.resume(job);
+        }
+    } else if (job?.dubId) {
         lock(false);
         if (active || job.status === 'done') {
             mode.value = 'dub';

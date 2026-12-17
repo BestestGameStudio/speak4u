@@ -3,34 +3,60 @@ import argparse
 from functools import partial
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from voiceu.training import TrainingWorkspace, catalogue
 from voiceu.web import Handler
 
 ROOT = Path(__file__).resolve().parent
 TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2"}
-ASSETS = {
-    "/" + path.relative_to(ROOT.parent).as_posix(): path
-    for folder in (ROOT, ROOT.parent / "reactive-ui", ROOT.parent / "design-system")
-    for path in folder.rglob("*")
-    if path.is_file() and path.suffix in TYPES and not path.is_symlink()
-}
-ASSETS["/"] = ROOT / "index.html"
+ASSET_ROOTS = {folder.name: folder for folder in (ROOT, ROOT.parent / "reactive-ui", ROOT.parent / "design-system")}
+
+
+def asset_path(route):
+    if route == "/":
+        route = "/training/index.html"
+    package, _, name = route.removeprefix("/").partition("/")
+    folder = ASSET_ROOTS.get(package)
+    if not folder or not name or ".." in name.split("/") or name.startswith("/"):
+        return None
+    path = folder / name
+    if path.suffix in TYPES and path.is_file() and path.resolve() == path:
+        return path
+    return None
 
 
 class TrainingHandler(Handler):
+    def open_book(self, data):
+        return self.workspace.books.open(data)
+
     def do_GET(self):
         if self.headers.get("Host") != self.host:
             return self.send_error(403)
         route = urlsplit(self.path).path
         if route == "/api/training":
             return self.json(catalogue(self.workspace))
-        if route in ASSETS:
-            path = ASSETS[route]
+        if route == "/api/book/page":
+            query = parse_qs(urlsplit(self.path).query)
+            try:
+                image = self.workspace.books.render(query["id"][0], int(query["page"][0]))
+            except (KeyError, ValueError, RuntimeError, OSError):
+                return self.send_error(404)
+            return self.respond(200, image, "image/png")
+        if route == "/api/reference-audio":
+            key = parse_qs(urlsplit(self.path).query).get("file", [""])[0]
+            try:
+                path = self.workspace.reference_audio(key)
+                return self.send_media(path, "audio/wav")
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            except (ValueError, OSError):
+                return self.send_error(404)
+        path = asset_path(route)
+        if path:
             return self.respond(200, path.read_bytes(), TYPES[path.suffix])
         if route in (
-            "/api/job", "/recorder-worklet.js", "/dub.js", "/api/inventory",
+            "/listen.js", "/reading", "/audio", "/api/job", "/recorder-worklet.js", "/dub.js", "/api/inventory",
             "/api/dub/projects", "/api/dub/project", "/api/dub/source",
             "/api/dub/transcript", "/api/dub/video", "/api/dub/take",
         ):
@@ -39,7 +65,7 @@ class TrainingHandler(Handler):
 
     def do_POST(self):
         if urlsplit(self.path).path not in (
-            "/api/recordings", "/api/jobs", "/api/stop", "/api/dub/upload", "/api/dub/project", "/api/dub/take",
+            "/api/book", "/api/recordings", "/api/jobs", "/api/stop", "/api/dub/upload", "/api/dub/project", "/api/dub/take",
         ):
             return self.send_error(404)
         super().do_POST()

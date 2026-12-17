@@ -2,7 +2,7 @@ header .ds-dial-scale { overflow:clip; }
 header ds-dial {
     --ds-dial-size: 5rem;
     width: auto;
-    grid-template-columns: 6rem var(--ds-dial-size);
+    grid-template-columns: 7.5rem var(--ds-dial-size);
     align-items: center;
 }
 #dub-panel { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--ds-panel-gap); min-width:0; }
@@ -164,7 +164,8 @@ header ds-dial {
     .dub-setup, #dub-speakers .grid { grid-template-columns:minmax(0,1fr); }
 }
 @media(max-width:35rem) {
-    header ds-dial { --ds-dial-size:4rem; grid-template-columns:4.5rem var(--ds-dial-size); gap:.4rem; }
+    header ds-dial { --ds-dial-size:4rem; grid-template-columns:6.5rem var(--ds-dial-size); gap:.4rem; }
+    #mode { font-size:1.2rem; padding-inline:.25rem; }
     #dub-panel .ds-button { flex:auto; font-size:.9rem; }
     .dub-options { grid-template-columns: minmax(0,1fr); }
 }

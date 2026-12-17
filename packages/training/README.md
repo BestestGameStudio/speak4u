@@ -1,4 +1,4 @@
-# Train a voice or dub a video
+# Speak4U
 
 From the repository root, use the existing Voiceu virtual environment.
 
@@ -11,9 +11,39 @@ another port or `--workspace` to select another workspace. The original
 Studio launcher is unchanged. Each server has its own job queue, so avoid
 running jobs against the same workspace in both at once.
 
-Use the top-right dial to switch between Train and Dub. Click either side of
+Use the top-right dial to switch between Train, Generate, Listen and Dub. Click either side of
 the knob, turn it, or use the readout and arrow keys. Switching modes keeps
-your inputs in place. Training and dubbing share a single job slot.
+your inputs in place. All four modes share one job slot.
+
+## Generate
+
+Choose a voice model for rhythm, intonation and pauses. Under Reference audio,
+keep the saved speaker or select a WAV to change who the message sounds like.
+The preview player plays the reference clip. Spark stores speaker tokens, so
+its saved speaker has no clip to preview. Choosing a WAV leaves the saved
+speaker unchanged.
+
+Type a message and select Generate & play. The result is saved as a WAV in
+`output/`. Use the result player to replay it or start playback manually if
+the browser blocks autoplay.
+
+## Listen
+
+Upload a PDF or EPUB up to 100 MB and choose a saved narrator. PyMuPDF
+renders the pages locally, including illustrations. PDFs keep their layout.
+EPUBs flow into pages sized for the reader. If a book cannot be rendered,
+the reader tries a text preview. Click a rendered page to toggle zoom.
+Use the arrows or enter a page number to jump.
+
+The title display uses the book metadata or falls back to the filename.
+Read aloud starts at the top of the displayed page. A highlight follows
+the spoken passage and the preview turns pages automatically. Pages without
+text can be viewed but need OCR for narration. Keep the tab open while
+listening. Stop leaves the current page selected.
+
+The player under the page shows the audio generated so far. Pause and resume
+at the same position, drag the timeline or skip ten seconds in either direction.
+Speed ranges from 0.5× to 2× and keeps the narrator’s pitch steady.
 
 ## Dub
 

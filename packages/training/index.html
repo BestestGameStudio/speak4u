@@ -14,13 +14,16 @@
 <script defer src="/design-system/components/player/player.js"></script>
 <script defer src="/design-system/components/display/stepper.js"></script>
 <script defer src="/design-system/components/progress/progress.js"></script>
+<script defer src="/listen.js"></script>
 <script type="module" src="/training/screen.js"></script>
 <main>
     <header>
         <h1 class="brand"><svg aria-hidden="true" width="32" height="26" viewBox="0 0 32 26"><path d="M2 11v4M8 5v16M14 2v22M20 9v8M26 6v14" stroke="var(--ds-accent)" stroke-width="3" stroke-linecap="round"/></svg> Speak4U</h1>
         <ds-dial>
-            <select disabled id="mode" aria-label="Mode" aria-controls="training dub-panel" class="ds-display ds-display--notch">
+            <select disabled id="mode" aria-label="Mode" aria-controls="training generation listen dub-panel" class="ds-display ds-display--notch">
                 <option value="training">Train</option>
+                <option value="generation">Generate</option>
+                <option value="listen">Listen</option>
                 <option value="dub">Dub</option>
             </select>
         </ds-dial>
@@ -109,6 +112,73 @@
             </div>
         </footer>
     </form>
+    <form id="generation" hidden>
+        <fieldset id="generation-inputs" disabled>
+            <section>
+                <h2 class="ds-label"><b>01</b><label for="speech-model">Voice model</label></h2>
+                <p id="style-help">How they speak — rhythm, intonation and pauses.</p>
+                <select id="speech-model" class="ds-display ds-display--notch" aria-describedby="style-help"></select>
+                <h2 class="ds-label"><b>02</b><label for="speech-reference">Reference audio</label></h2>
+                <p id="speaker-help">Who it sounds like. Pick a clip to change the speaker for this message.</p>
+                <select id="speech-reference" class="ds-display ds-display--notch" aria-describedby="speaker-help"></select>
+                <ds-player id="reference-player" role="group" aria-label="Reference preview" hidden>
+                    <audio id="reference-preview" controls preload="metadata"></audio>
+                </ds-player>
+                <p id="no-preview" hidden>This model saved the speaker without an audio clip. Select a WAV to preview it.</p>
+            </section>
+            <section>
+                <h2 class="ds-label"><b>03</b><label for="speech-text">Message</label></h2>
+                <textarea id="speech-text" class="ds-display" required maxlength="12000" placeholder="Type what you want to hear…"></textarea>
+                <div class="actions">
+                    <button class="ds-button" id="generate" disabled>Generate &amp; play</button>
+                </div>
+            </section>
+        </fieldset>
+        <footer hidden id="speech-footer">
+            <p id="speech-status" class="ds-display readout" role="status"></p>
+            <ds-progress hidden id="speech-meter" segments="64"><progress aria-label="Generating speech"></progress></ds-progress>
+            <button class="ds-button" hidden type="button" id="speech-stop">Stop</button>
+            <ds-player hidden id="speech-player" role="group" aria-label="Generated speech">
+                <audio id="speech-output" controls preload="metadata"></audio>
+            </ds-player>
+        </footer>
+    </form>
+    <div id="listen" hidden>
+        <section class="book-controls">
+            <input type="file" hidden id="book-file" accept=".pdf,.epub,application/pdf,application/epub+zip">
+            <div>
+                <h2 class="ds-label"><b>01</b> Audiobook</h2>
+                <div class="book-source">
+                    <button class="ds-button" id="book-open">Upload PDF or EPUB</button>
+                    <output class="ds-display" id="book-name" aria-label="Book title">Up to 100 MB</output>
+                </div>
+            </div>
+            <div>
+                <h2 class="ds-label"><b>02</b><label for="book-voice">Narrator</label></h2>
+                <select class="ds-display ds-display--notch" id="book-voice" disabled></select>
+            </div>
+            <button class="ds-button" id="book-read" disabled>Read aloud</button>
+            <button class="ds-button" id="book-stop" hidden>Stop</button>
+            <p id="book-status" class="ds-display readout" role="status"></p>
+        </section>
+        <section id="book-preview" hidden>
+            <div class="book-nav">
+                <button class="ds-button" id="book-prev" aria-label="Previous page">◀</button>
+                <label class="ds-label" for="book-page">Page</label>
+                <input id="book-page" type="number" min="1" class="ds-display" inputmode="numeric">
+                <span class="ds-label" id="book-count"></span>
+                <button class="ds-button" id="book-next" aria-label="Next page">▶</button>
+            </div>
+            <article tabindex="0" aria-label="Page preview" id="book-text" dir="auto"></article>
+            <div class="book-playback">
+                <ds-player id="book-player" skip-seconds="10" role="group" aria-label="Audiobook playback"></ds-player>
+                <div>
+                    <label class="ds-label" for="book-speed">Speed</label>
+                    <select class="ds-display ds-display--notch" id="book-speed"></select>
+                </div>
+            </div>
+        </section>
+    </div>
     <fieldset id="dub-panel" hidden>
         <p id="dub-blocked" class="ds-display readout" hidden>Wait for training to finish before starting a dub.</p>
         <div class="dub-setup">

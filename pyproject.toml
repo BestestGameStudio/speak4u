@@ -13,6 +13,7 @@ dependencies = [
     "mlx-whisper",
     "soundfile",
     "pypdf>=6",
+    "PyMuPDF>=1.26.5,<2",
     "beautifulsoup4>=4.12",
     "numpy",
     "scipy",

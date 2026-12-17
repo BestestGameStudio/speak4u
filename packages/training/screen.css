@@ -162,3 +162,114 @@ ds-progress { --ds-progress-height: 2rem; }
 #position::-webkit-progress-bar { background: var(--ds-edge); }
 #position::-webkit-progress-value { background: var(--ds-accent); box-shadow: var(--ds-glow); }
 #position::-moz-progress-bar { background: var(--ds-accent); box-shadow: var(--ds-glow); }
+
+#generation-inputs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#generation h2 { margin-bottom:var(--ds-space-2); }
+#generation h2:not(:first-child) { margin-top:var(--ds-panel-padding); }
+#generation p { margin:0 0 var(--ds-space-3); }
+#generation #no-preview, #reference-player { margin:var(--ds-space-3) 0 0; }
+#generation-inputs section:last-child { display:flex; flex-direction:column; }
+#speech-text {
+    flex:1 0 auto;
+    min-height:12rem;
+    padding:var(--ds-space-4);
+    resize:vertical;
+    text-align:left;
+    line-height:1.25;
+}
+#speech-stop { display:block; margin:var(--ds-space-4) auto 0; }
+@media(max-width:54rem) {
+    #generation-inputs { grid-template-columns:minmax(0, 1fr); }
+}
+
+#listen:not([hidden]) { display:grid; gap:var(--ds-panel-gap); }
+.book-controls {
+    display:grid;
+    grid-template-columns:minmax(0, 2fr) minmax(11rem, 1fr) auto;
+    align-items:end;
+    gap:var(--ds-space-4);
+}
+.book-controls > div { min-width:0; }
+.book-controls h2 { margin-bottom:var(--ds-space-3); }
+.book-source { display:grid; grid-template-columns:auto minmax(0, 1fr); align-items:center; gap:var(--ds-space-3); }
+#book-name {
+    text-align:left;
+    font-size:1.2rem;
+    white-space:normal;
+    overflow-wrap:anywhere;
+    height:auto;
+    min-height:3rem;
+    padding:.3rem .75rem;
+}
+#book-read, #book-stop { min-width:7rem; }
+#book-status { grid-column:1/-1; margin:0; }
+#book-status:empty { display:none; }
+.book-playback {
+    display:grid;
+    grid-template-columns:minmax(0, 1fr) 7rem;
+    align-items:center;
+    gap:var(--ds-space-4);
+    margin-top:var(--ds-space-3);
+}
+.book-playback label { text-align:center; }
+#book-player .ds-keys button[data-skip] {
+    display:flex;
+    justify-content:center;
+    gap:.4rem;
+    font:1.1rem var(--ds-font-display);
+}
+#book-player [data-skip]::after { content:attr(data-skip); }
+.book-nav {
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    gap:var(--ds-space-3);
+    margin-bottom:var(--ds-space-4);
+}
+#book-page { width:5.5rem; padding:0 .25rem; }
+.book-nav button { padding-inline:.85rem; }
+#book-text {
+    height:clamp(18rem, 55vh, 46rem);
+    overflow:auto;
+    padding:var(--ds-panel-padding);
+    border-radius:5px;
+    color:var(--ds-text);
+    background:var(--ds-recess);
+    box-shadow:var(--ds-inset);
+    white-space:pre-wrap;
+    overflow-wrap:anywhere;
+    font:1.12rem/1.7 var(--ds-font-body);
+}
+@media(max-width:52rem) {
+    .book-controls { grid-template-columns:minmax(0,1fr) auto; }
+    .book-controls > div:first-of-type { grid-column:1/-1; }
+    .book-nav { gap:var(--ds-space-2); }
+    #book-text { padding:var(--ds-space-4); }
+}
+@media(max-width:35rem) {
+    .book-source, .book-playback { grid-template-columns:minmax(0,1fr); }
+    .book-playback > div { display:flex; align-items:center; justify-content:center; gap:1rem; }
+    .book-playback label { margin:0; }
+    #book-speed { width:7rem; }
+    #book-player .ds-keys button[data-skip] { gap:0; }
+    #book-player [data-skip] svg { width:.8rem; }
+}
+#book-text:has(.book-zoom) {
+    height:clamp(22rem, min(72vh, 100dvh - 16rem), 60rem);
+    padding:0;
+}
+.book-zoom {
+    display:block;
+    height:100%;
+    width:100%;
+    padding:var(--ds-space-2);
+    background:none;
+    border:0;
+    cursor:zoom-in;
+}
+.book-zoom svg { display:block; width:100%; height:100%; }
+.book-zoom rect { fill:#ffce26; opacity:.48; mix-blend-mode:multiply; }
+#book-text mark { background:#ffdc66; color:var(--ds-recess); }
+.book-zoom[aria-pressed=true] { height:auto; min-width:42rem; cursor:zoom-out; }
+.book-zoom[aria-pressed=true] svg { height:auto; }
+.book-zoom:focus-visible { outline:2px solid var(--ds-accent); outline-offset:-3px; }
