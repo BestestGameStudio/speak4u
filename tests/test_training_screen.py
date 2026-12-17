@@ -82,6 +82,22 @@ class TrainingJobTest(unittest.TestCase):
             sleep(.01)
         self.fail(f"Expected {fields}, got {job}")
 
+    def test_dubbing_shares_the_training_job_slot(self):
+        dub_id = "a" * 32
+        folder = self.workspace.output / "dubs" / dub_id
+        folder.mkdir(parents=True)
+        video = folder / "source.mp4"
+        video.touch()
+        self.workspace.dub_files[dub_id] = video
+        self.workspace.start({"action": "dub-analyze", "id": dub_id})
+        self.assertEqual(self.workspace.status()["dubId"], dub_id)
+        self.assertIn("voiceu.dub_job", self.workspace.launch.call_args.args[0])
+        with self.assertRaisesRegex(ValueError, "current job"):
+            self.workspace.start(self.request)
+        self.prepare.finish.set()
+        self.wait_for(status="done")
+        self.workspace.launch.assert_called_once()
+
     def test_no_client_needed_for_handoff(self):
         self.workspace.start(self.request)
         first = self.wait_for(stage="prepare", progress=[1, 1])

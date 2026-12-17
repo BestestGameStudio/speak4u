@@ -358,6 +358,10 @@
         <label class="dub-upload">Choose a video<input id="dub-file" type="file" accept=".mp4,.mov,.webm,.mkv,.m4v,.avi,video/*"></label>
         <p class="hint">MP4, MOV, WebM, MKV, M4V or AVI · up to 512 MiB</p>
         <div class="row"><button id="dub-analyze" class="primary" type="button" disabled>Upload and analyze</button><span id="dub-file-name" class="hint"></span></div>
+        <section id="dub-preview-wrap" class="stack dub-output" hidden>
+          <h2>Original video preview</h2>
+          <video id="dub-preview" controls playsinline></video>
+        </section>
         <div id="dub-editor" class="stack" hidden>
           <div class="row between"><h2>Transcript</h2><div class="row"><button id="dub-add-line" type="button">Add line</button><button id="dub-add-speaker" type="button">Add speaker</button></div></div>
           <p class="hint">Edit the words and speaker labels before rendering. The finished video uses the dubbed dialogue as its full audio track.</p>
@@ -400,7 +404,10 @@
 </template>
 <script src="/listen.js"></script>
 <script src="/singing-editor.js"></script>
-<script src="/dub.js"></script>
+<script type="module">
+  import { createDub } from '/dub.js';
+  createDub();
+</script>
 <script>
   const el = id => document.getElementById(id);
   const audioUrl = file => '/audio?' + new URLSearchParams({file});

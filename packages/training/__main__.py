@@ -29,12 +29,18 @@ class TrainingHandler(Handler):
         if route in ASSETS:
             path = ASSETS[route]
             return self.respond(200, path.read_bytes(), TYPES[path.suffix])
-        if route in ("/api/job", "/recorder-worklet.js"):
+        if route in (
+            "/api/job", "/recorder-worklet.js", "/dub.js", "/api/inventory",
+            "/api/dub/projects", "/api/dub/project", "/api/dub/source",
+            "/api/dub/transcript", "/api/dub/video",
+        ):
             return super().do_GET()
         self.send_error(404)
 
     def do_POST(self):
-        if urlsplit(self.path).path not in ("/api/recordings", "/api/jobs", "/api/stop"):
+        if urlsplit(self.path).path not in (
+            "/api/recordings", "/api/jobs", "/api/stop", "/api/dub/upload", "/api/dub/project",
+        ):
             return self.send_error(404)
         super().do_POST()
 

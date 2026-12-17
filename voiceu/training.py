@@ -41,6 +41,8 @@ def catalogue(workspace):
 
 class TrainingWorkspace(Workspace):
     def start(self, request):
+        if request.get("action") in {"dub-analyze", "dub-render"}:
+            return super().start(request)
         if request.get("action") != "train":
             raise ValueError("Expected a training request.")
         replace = request.get("replaceClips", False)

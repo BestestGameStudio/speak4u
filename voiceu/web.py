@@ -637,6 +637,8 @@ class Handler(BaseHTTPRequestHandler):
                     ".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm",
                     ".mkv": "video/x-matroska", ".m4v": "video/mp4", ".avi": "video/x-msvideo",
                 }.get(path.suffix.lower(), "application/octet-stream"))
+            except (BrokenPipeError, ConnectionResetError):
+                return
             except (ValueError, OSError):
                 self.send_error(404)
         elif target.path == "/api/dub/transcript":

@@ -12,6 +12,22 @@ ds-player {
 }
 
 ds-player > audio[controls] { width: 100%; }
+ds-player > video {
+    display: block;
+    width: 100%;
+    max-height: 24rem;
+    object-fit: contain;
+    background: #06080a;
+    border-radius: 5px 5px 0 0;
+    cursor: pointer;
+}
+ds-player:fullscreen {
+    display: flex;
+    flex-direction: column;
+    border-radius: 0;
+}
+ds-player:fullscreen > video { flex: 1; min-height: 0; max-height: none; }
+ds-player:fullscreen .ds-transport { flex: none; }
 ds-player > select.ds-display {
     position: relative;
     height: 2.6rem;
@@ -47,7 +63,7 @@ ds-player > select.ds-display {
     margin: 7px 0 3px;
 }
 
-.ds-keys:has(> [data-player-key]:not([hidden])) { --key-count: 6; }
+.ds-keys:has(> button:nth-of-type(6)):not(:has(> [data-player-key][hidden])) { --key-count: 6; }
 .ds-keys button[hidden] { display: none; }
 .ds-keys button {
     display: grid;
@@ -94,7 +110,7 @@ ds-player > select.ds-display {
 }
 .ds-keys input[type="range"] { width: 80%; justify-self: center; }
 .ds-transport input[type="range"]:disabled { filter: grayscale(1); opacity: .4; cursor: default; }
-.ds-audio-error { color: var(--ds-muted); font: .85rem/1.5 var(--ds-font-body); }
+.ds-media-error { color: var(--ds-muted); font: .85rem/1.5 var(--ds-font-body); }
 @container (max-width: 18rem) {
     .ds-keys { grid-template-columns: repeat(var(--key-count, 5), 1fr); }
     .ds-keys input[type="range"] { grid-column: 1 / -1; width: 95%; }

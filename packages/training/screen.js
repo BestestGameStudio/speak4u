@@ -4,14 +4,36 @@ import * as engine from './engine.js';
 import { capture } from './microphone.js';
 
 const el = id => document.getElementById(id);
+const mode = el('mode');
+let dub, dubbing = false;
+
+function showMode() {
+    const isDub = mode.value === 'dub';
+    el('training').hidden = isDub;
+    el('dub-panel').hidden = !isDub;
+    document.title = isDub ? 'Dub a video · Speak4U' : 'Train a voice · Speak4U';
+    document.querySelectorAll('main > [hidden] :is(audio, video)').forEach(media => media.pause());
+    if (isDub && !dub) {
+        dub = import('./dub.js').then(({ setupDub }) => setupDub(value => {
+            if (dubbing === value) return;
+            dubbing = value;
+            update();
+        }, showLog)).catch(error => {
+            dub = null;
+            el('dub-status').textContent = error.message;
+        });
+    }
+}
+mode.onchange = showMode;
+
 const sourceButtons = el('source').querySelectorAll('button');
 let source = 'folder';
 const folder = el('folder'), voice = el('voice');
 const model = el('model'), steps = el('steps'), player = el('player');
 const options = el('options');
 let settings;
-const message = signal('Checking recordings…');
-const stage = signal('Idle');
+const message = signal('');
+const stage = signal('Checking');
 bind(el('message'), 'textContent', message);
 bind(el('stage'), 'textContent', stage);
 
@@ -44,7 +66,8 @@ function update() {
     el('settings').textContent = settings.model === inventory.default && settings.steps === Number(steps.defaultValue)
         ? 'Default' : inventory.models[settings.model] + ' · ' + settings.steps + ' steps';
     el('destination').textContent = runName() ? 'Saves to runs/' + runName() : 'Enter a name with letters or numbers.';
-    const problem = saved && !data ? 'Choose a folder or switch to Audio files.'
+    const problem = dubbing ? 'Wait for dubbing to finish before training.'
+        : saved && !data ? 'Choose a folder or switch to Audio files.'
         : saved && data.manifest && !data.clips && !el('refresh').checked ? 'Clips are incomplete. Check the transcripts or choose to replace them.'
         : saved && !reuse && !data.files ? 'This folder is empty. Choose another source.'
         : !saved && !batch().length ? (source === 'mic' ? 'Record a take to begin.' : 'Choose one or more audio files.')
@@ -197,6 +220,7 @@ el('record').onclick = async () => {
     el('timer').hidden = true;
     for (const control of sourceButtons) control.disabled = true;
     button.disabled = el('start').disabled = true;
+    mode.disabled = true;
     recording = () => {};
     showSource();
     el('take').options[0].text = 'Connecting…';
@@ -226,6 +250,7 @@ el('record').onclick = async () => {
         el('timer').hidden = false;
     } finally {
         recording = null;
+        mode.disabled = false;
         for (const control of sourceButtons) control.disabled = false;
         button.disabled = false;
         button.title = button.ariaLabel = 'Record';
@@ -237,6 +262,8 @@ el('record').onclick = async () => {
 function lock(value) {
     busy = value;
     el('controls').disabled = value;
+    el('dub-panel').disabled = value;
+    el('dub-blocked').hidden = !value;
     el('start').hidden = value;
     el('stop').hidden = !value;
     el('stop').disabled = false;
@@ -251,10 +278,30 @@ function report(job) {
     stage.set(job.status === 'stopping' ? 'Stopping' : job.stage === 'prepare' ? 'Preparing' : 'Training');
     const [current,total] = job.progress || [];
     el('progress').value = total ? current / total * 100 : 0;
-    message.set(total ? (job.stage === 'prepare' ? 'Recording ' : 'Step ') + current + ' of ' + total
-        : 'Loading model and audio…');
-    el('log').textContent = job.log.join('\n');
-    el('logs').hidden = !job.log.length;
+    updateLog(job.log);
+}
+
+const log = el('log');
+let trainingLog = [];
+el('logs').onclick = () => showLog(trainingLog);
+
+function updateLog(lines) {
+    trainingLog = lines;
+    el('logs').hidden = !lines.length;
+    if (el('job-details').open && mode.value === 'training') showLog(lines);
+}
+
+function showLog(lines) {
+    const dialog = el('job-details');
+    if (!dialog.open) {
+        dialog.showModal();
+        log.scrollTop = log.scrollHeight;
+    }
+    const text = lines.join('\n');
+    if (log.textContent === text) return;
+    const atEnd = log.scrollHeight - log.scrollTop <= log.clientHeight + 1;
+    log.textContent = text;
+    if (atEnd) log.scrollTop = log.scrollHeight;
 }
 
 el('stop').onclick = async () => {
@@ -268,7 +315,8 @@ el('stop').onclick = async () => {
 async function processJob(task) {
     cancelled = false;
     lock(true);
-    el('logs').hidden = true;
+    message.set('');
+    updateLog([]);
     let result;
     try {
         const job = await task();
@@ -306,9 +354,8 @@ el('training').onsubmit = event => {
     processJob(async () => {
         if (files) {
             stage.set('Saving audio');
-            for (const [i,file] of files.entries()) {
+            for (const file of files) {
                 if (cancelled) throw new Error('Stopped saving audio.');
-                message.set('Saving file ' + (i+1) + ' of ' + files.length);
                 await engine.upload(target, file);
             }
             files.length = 0;
@@ -327,10 +374,21 @@ el('training').onsubmit = event => {
 try {
     await load();
     const job = await engine.status();
-    if (job && ['running','stopping'].includes(job.status)) {
+    mode.disabled = false;
+    const active = job && ['running','stopping'].includes(job.status);
+    if (job?.dubId) {
+        lock(false);
+        if (active || job.status === 'done') {
+            mode.value = 'dub';
+            mode.dispatchEvent(new Event('change'));
+            const editor = await dub;
+            await editor?.resume(job);
+        }
+    } else if (active) {
         await processJob(() => job);
     } else {
         lock(false);
+        updateLog(job?.log ?? []);
         if (job?.status === 'done') message.set('Last voice saved to ' + job.output);
         if (job?.status === 'failed') message.set(job.log.at(-1) || 'Last job failed.');
         if (job?.status === 'stopped') message.set('Last job stopped.');

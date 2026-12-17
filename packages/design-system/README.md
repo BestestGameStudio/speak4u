@@ -189,7 +189,9 @@ and when the task has no known percentage.
 
 Load the base styles, player stylesheet and deferred script. The player
 adds transport keys, a seek bar, elapsed and total time, mute and volume
-to a native audio element. The optional select shares the same LED panel.
+to a native audio or video element. The optional select shares the same LED panel.
+Use `<video controls playsinline>` for video. Click the picture to play or pause.
+The fullscreen key keeps the transport controls visible where supported.
 
 ```html
 <link rel="stylesheet" href="./components/player/player.css">

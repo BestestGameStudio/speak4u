@@ -1,4 +1,4 @@
-(() => {
+export function createDub({ createTimeline, follow, decorate = () => {}, onBusy = () => {}, onReset = () => {} } = {}) {
   const $ = id => document.getElementById(id);
   const fileInput = $('dub-file');
   if (!fileInput) return;
@@ -17,15 +17,10 @@
   let savedVersion = 0;
   let saving = false;
   let loadingProject = false;
-  const previewWrap = document.createElement('div');
-  previewWrap.id = 'dub-preview-wrap'; previewWrap.className = 'stack'; previewWrap.hidden = true;
-  previewWrap.style.minWidth = '0'; previewWrap.style.overflow = 'hidden';
-  const previewTitle = document.createElement('h2'); previewTitle.textContent = 'Original video preview';
-  const preview = document.createElement('video'); preview.id = 'dub-preview'; preview.controls = true;
-  preview.style.width = '100%'; preview.style.maxWidth = '100%'; preview.style.maxHeight = '360px';
-  preview.style.objectFit = 'contain'; preview.style.background = '#080b09';
-  previewWrap.append(previewTitle, preview);
-  $('dub-editor').before(previewWrap);
+  const preview = $('dub-preview');
+  const output = $('dub-player');
+  preview.onplay = () => output.pause();
+  output.onplay = () => preview.pause();
 
   async function json(path, options) {
     const response = await fetch(path, options);
@@ -102,6 +97,7 @@
       $('dub-preview').src = '/api/dub/source?id=' + encodeURIComponent(id);
       $('dub-preview-wrap').hidden = false;
       $('dub-file-name').textContent = project.name;
+      status('');
       $('dub-editor').hidden = false;
       renderSpeakers(); drawSegments();
       editVersion = savedVersion = 0;
@@ -116,6 +112,7 @@
   }
   function state(disabled) {
     running = disabled;
+    onBusy(disabled);
     $('dub-analyze').disabled = disabled || !fileInput.files[0];
     $('dub-add-speaker').disabled = disabled;
     $('dub-editor').querySelectorAll('input, select, textarea, button').forEach(control => {
@@ -154,12 +151,15 @@
       name.append(input);
       const count = segments.filter(segment => segment.speaker === speaker).length;
       const voiceWrap = document.createElement('div'); voiceWrap.className = 'stack'; voiceWrap.style.minWidth = '0';
-      const voice = document.createElement('label'); voice.textContent = `Saved voice model · ${count} ${count === 1 ? 'line' : 'lines'}`; voice.style.minWidth = '0';
+      const voice = document.createElement('label'); voice.textContent = `Voice · ${count} ${count === 1 ? 'line' : 'lines'}`; voice.style.minWidth = '0';
       const select = document.createElement('select'); select.dataset.speaker = speaker;
       select.add(new Option('Choose a voice', ''));
-      voices.forEach(item => select.add(new Option(item.path, item.path)));
+      for (const item of voices) {
+        if (item.hidden && item.path !== assignments[speaker]) continue;
+        select.add(new Option(item.name, item.path));
+      }
       const previousVoice = assignments[speaker];
-      if (previousVoice && !voices.some(item => item.path === previousVoice)) select.add(new Option(`Unavailable · ${previousVoice}`, previousVoice));
+      if (previousVoice && !voices.some(item => item.path === previousVoice)) select.add(new Option(`Unavailable · ${voiceName(previousVoice)}`, previousVoice));
       select.value = assignments[speaker] || '';
       select.onchange = () => { assignments[speaker] = select.value; changed(); };
       voice.append(select);
@@ -175,10 +175,21 @@
       };
       voiceWrap.append(voice, listen); row.append(name, voiceWrap); host.append(row);
     }
+    decorate(host);
   }
-  function drawSegments() {
-    const host = $('dub-segments'); host.replaceChildren();
+  const timeline = createTimeline?.({
+    preview, playWindow, cancelSamplePlayback,
+    edit() { updateValidation(); changed(); },
+    redraw(selected) { renderSpeakers(); drawSegments(selected); changed(); }
+  });
+  function drawSegments(selected) {
     segments.sort((a, b) => parseTime(a.start) - parseTime(b.start) || parseTime(a.end) - parseTime(b.end));
+    if (timeline) {
+      timeline.draw(segments, speakers, videoDuration, selected);
+      updateValidation();
+      return;
+    }
+    const host = $('dub-segments'); host.replaceChildren();
     segments.forEach((segment, index) => {
       const row = document.createElement('div'); row.className = 'dub-segment'; row.style.minWidth = '0';
       row._segmentRef = segment;
@@ -213,6 +224,7 @@
       const actions = document.createElement('div'); actions.className = 'dub-line-actions'; actions.append(insert, remove);
       row.append(seek, who, timing, timeActions, text, actions); host.append(row);
     });
+    decorate(host);
     updateValidation();
   }
   function addLine(after = null) {
@@ -226,9 +238,14 @@
     }
     const next = index >= 0 ? segments[index + 1] : segments.find(item => Number(item.start) >= start);
     const end = Math.min(start + 2, duration, next ? Number(next.start) : duration);
+    if (timeline && end <= start) {
+      status('Move the playhead into a gap or split a line to make room.');
+      return;
+    }
     const segment = {start, end, text:'', speaker:after?.speaker || speakers[0], manualTiming:true};
     if (after) segments.splice(index + 1, 0, segment); else segments.push(segment);
-    renderSpeakers(); drawSegments(); state(false); changed();
+    renderSpeakers(); drawSegments(segment); state(false); changed();
+    if (timeline) return $('line-text').focus();
     const input = [...$('dub-segments').querySelectorAll('.dub-segment')].find(row => row._segmentRef === segment)?.querySelector('textarea');
     if (input) input.focus();
   }
@@ -269,15 +286,32 @@
     player.addEventListener('timeupdate', sampleStop);
     player.play().catch(() => cancelSamplePlayback());
   }
+  function voiceName(path) {
+    return path.replace(/\/checkpoints\/.*$/, '').replace(/\/(?:final_adapter|adapters)$/, '');
+  }
   async function loadVoices() {
     const inventory = await json('/api/inventory');
-    voices = (inventory.adapters || []).filter(item => item.hasVoice).map(item => ({path: item.path}));
+    const saved = inventory.adapters.filter(item => item.hasVoice);
+    const paths = new Set(saved.map(item => item.path));
+    voices = saved.map(({path, checkpoint}) => {
+      const name = voiceName(path);
+      const duplicate = path.endsWith('/adapters') && paths.has(name + '/final_adapter');
+      // Keep an existing project's exact voice binding until the user changes it.
+      const hidden = checkpoint || duplicate;
+      return {path, hidden, name: hidden ? name + ' · Previous selection' : name};
+    });
   }
   function clearAnalysis() {
+    onReset();
     uploadId = ''; segments = []; speakers = []; assignments = Object.create(null); videoDuration = NaN;
     $('dub-editor').hidden = true; $('dub-output').hidden = true;
-    $('dub-segments').replaceChildren(); $('dub-speakers').replaceChildren();
+    cancelSamplePlayback();
+    if (!timeline) $('dub-segments').replaceChildren();
+    $('dub-speakers').replaceChildren();
     $('dub-player').removeAttribute('src'); $('dub-player').load();
+  }
+  function track(job) {
+    return follow ? follow(job) : pollJob(job.action, job.dubId);
   }
   function pollJob(action, id) {
     return new Promise((resolve, reject) => {
@@ -309,7 +343,7 @@
       previewUrl = URL.createObjectURL(file);
       $('dub-preview').src = previewUrl;
       $('dub-preview-wrap').hidden = false;
-      status('Video selected. Upload and analyze to find dialogue.');
+      status('Analyze the video to find dialogue.');
     } else {
       $('dub-preview-wrap').hidden = true;
       status('Choose a video to begin.');
@@ -329,10 +363,10 @@
       uploadId = uploaded.id;
       const requestedCount = $('dub-speaker-count').value;
       const transcriptionHint = $('dub-hint').value.trim().slice(0, 500);
-      await json('/api/jobs', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'dub-analyze', id:uploadId, speakerCount: requestedCount ? Number(requestedCount) : null, transcriptionHint})});
-      status('Analysis started. Follow progress in the panel on the right.');
-      const job = await pollJob('dub-analyze', uploadId); state(false);
-      if (job.status !== 'done') { status('Analysis ' + job.status + '. Check the job log for details.'); return; }
+      const started = await json('/api/jobs', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'dub-analyze', id:uploadId, speakerCount: requestedCount ? Number(requestedCount) : null, transcriptionHint})});
+      status('Analyzing dialogue…');
+      const job = await track(started);
+      if (job.status !== 'done') { state(false); status('Analysis ' + job.status + '. Check the job log for details.'); return; }
       const result = await json('/api/dub/transcript?id=' + encodeURIComponent(uploadId));
       segments = result.segments || []; speakers = [...new Set(segments.map(segment => segment.speaker).filter(Boolean))];
       if (Number.isFinite(result.duration)) videoDuration = result.duration;
@@ -340,7 +374,7 @@
       editVersion = savedVersion = 0;
       changed();
       if (!segments.length) status('No dialogue was detected. Try another video.');
-      else if (!voices.length) status('Transcript ready, but no saved voice models are available. Save a voice model, then reload this page.');
+      else if (!voices.some(item => !item.hidden)) status('Transcript ready, but no saved voices are available. Save a voice, then reload this page.');
       else status('Transcript ready. Assign a saved voice to each speaker.');
       state(false);
     } catch (error) { state(false); status(error.message); }
@@ -356,11 +390,10 @@
     }
     state(true); status('Rendering dubbed video…'); $('dub-output').hidden = true;
     try {
-      await json('/api/jobs', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'dub-render', id:uploadId, segments, voices:mapped})});
-      const job = await pollJob('dub-render', uploadId); state(false);
+      const started = await json('/api/jobs', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'dub-render', id:uploadId, segments, voices:mapped})});
+      const job = await track(started); state(false);
       if (job.status !== 'done') { status('Render ' + job.status + '. Check the job log for details.'); return; }
-      const url = '/api/dub/video?id=' + encodeURIComponent(uploadId) + '&t=' + Date.now();
-      $('dub-player').src = url; $('dub-download').href = url; $('dub-output').hidden = false; status('Dubbed video is ready.');
+      showVideo(uploadId);
     } catch (error) { state(false); status(error.message); }
   };
   $('dub-save').onclick = () => saveProject();
@@ -374,5 +407,25 @@
       body: JSON.stringify({id:uploadId, segments, speakers, voices:assignments}),
     }).catch(() => {});
   });
-  refreshProjects();
-})();
+  function showVideo(id) {
+    const url = '/api/dub/video?id=' + encodeURIComponent(id) + '&t=' + Date.now();
+    $('dub-player').src = url; $('dub-download').href = url; $('dub-output').hidden = false;
+    status('Dubbed video is ready.');
+  }
+  const ready = refreshProjects();
+  return {
+    async resume(job) {
+      state(true);
+      try {
+        const finished = await track(job);
+        await ready;
+        if (job.status !== 'done') await refreshProjects();
+        await openProject(finished.dubId);
+        if ($('dub-editor').hidden) return;
+        if (finished.action === 'dub-render') showVideo(finished.dubId);
+        else status('Transcript ready. Assign a saved voice to each speaker.');
+      } catch (error) { status(error.message); }
+      finally { state(false); }
+    }
+  };
+}

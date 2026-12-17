@@ -7,7 +7,10 @@
 <link rel="stylesheet" href="/design-system/components/button/button.css">
 <link rel="stylesheet" href="/design-system/components/progress/progress.css">
 <link rel="stylesheet" href="/design-system/components/player/player.css">
+<link rel="stylesheet" href="/design-system/components/dial/dial.css">
 <link rel="stylesheet" href="/training/screen.css">
+<link rel="stylesheet" href="/training/dub.css">
+<script defer src="/design-system/components/dial/dial.js"></script>
 <script defer src="/design-system/components/player/player.js"></script>
 <script defer src="/design-system/components/display/stepper.js"></script>
 <script defer src="/design-system/components/progress/progress.js"></script>
@@ -15,6 +18,12 @@
 <main>
     <header>
         <h1 class="brand"><svg aria-hidden="true" width="32" height="26" viewBox="0 0 32 26"><path d="M2 11v4M8 5v16M14 2v22M20 9v8M26 6v14" stroke="var(--ds-accent)" stroke-width="3" stroke-linecap="round"/></svg> Speak4U</h1>
+        <ds-dial>
+            <select disabled id="mode" aria-label="Mode" aria-controls="training dub-panel" class="ds-display ds-display--notch">
+                <option value="training">Train</option>
+                <option value="dub">Dub</option>
+            </select>
+        </ds-dial>
     </header>
     <form id="training">
         <fieldset id="controls" disabled>
@@ -42,7 +51,7 @@
                             </div>
                             <div id="rebuild" hidden>
                                 <label><input type="checkbox" id="refresh" aria-describedby="replacement"> Rebuild clips and transcripts</label>
-                                <p id="replacement">Starting training will replace this folder’s clips and erase transcript edits. Original recordings stay intact.</p>
+                                <p class="ds-display readout" id="replacement">Starting training will replace this folder’s clips and erase transcript edits. Original recordings stay intact.</p>
                             </div>
                         </div>
                         <div id="files" hidden>
@@ -68,7 +77,7 @@
                                 <button type="button" data-player-key id="record" aria-label="Record" title="Record" hidden></button>
                                 <audio id="player" controls preload="metadata"></audio>
                             </ds-player>
-                            <p id="timer" role="alert" hidden></p>
+                            <p class="ds-display readout" id="timer" role="alert" hidden></p>
                         </div>
                     </div>
                 </div>
@@ -77,27 +86,129 @@
                 <h2 class="ds-label"><b>02</b> Name your voice</h2>
                 <label for="voice" class="ds-label">Voice name</label>
                 <input class="ds-display" id="voice" aria-describedby="destination" maxlength="80" required placeholder="e.g. Alex">
-                <p id="destination"></p>
+                <p class="ds-display readout" id="destination"></p>
                 <div class="options">
                     <div>
-                        <span class="ds-label">Training settings</span>
-                        <output id="settings">Default</output>
+                        <label for="settings" class="ds-label">Training settings</label>
+                        <output class="ds-display readout" id="settings">Default</output>
                     </div>
                     <button type="button" class="ds-button" id="advanced" aria-haspopup="dialog">Advanced</button>
                 </div>
             </section>
         </fieldset>
         <footer>
+            <p class="ds-display readout" id="message" role="status"></p>
             <ds-progress segments="64">
-                <label class="ds-display" for="progress" id="stage" aria-live="polite">Idle</label>
+                <label class="ds-display" for="progress" id="stage" aria-live="polite">Checking</label>
                 <progress id="progress" max="100" value="0"></progress>
             </ds-progress>
-            <p id="message" role="status">Checking recordings…</p>
-            <button class="ds-button" disabled id="start">Start training</button>
-            <button class="ds-button" type="button" hidden id="stop">Stop</button>
-            <details id="logs" hidden><summary>Job details</summary><pre id="log"></pre></details>
+            <div class="job-actions">
+                <button class="ds-button" disabled id="start">Start training</button>
+                <button class="ds-button" type="button" hidden id="stop">Stop</button>
+                <button class="ds-button" type="button" hidden id="logs" aria-haspopup="dialog">Job details</button>
+            </div>
         </footer>
     </form>
+    <fieldset id="dub-panel" hidden>
+        <p id="dub-blocked" class="ds-display readout" hidden>Wait for training to finish before starting a dub.</p>
+        <div class="dub-setup">
+            <section>
+                <h2 class="ds-label">New dub</h2>
+                <input id="dub-file" hidden type="file" accept=".mp4,.mov,.webm,.mkv,.m4v,.avi">
+                <div class="dub-row">
+                    <output id="dub-file-name" class="ds-display" for="dub-file"></output>
+                    <button class="ds-button" id="dub-browse">Choose video</button>
+                </div>
+                <div class="dub-options">
+                    <label class="ds-label">Speakers<select class="ds-display ds-display--notch" id="dub-speaker-count"><option value="">Auto</option></select></label>
+                    <label class="ds-label">Names &amp; vocabulary (optional)<input class="ds-display" id="dub-hint" maxlength="500" placeholder="e.g. Alex, Toronto"></label>
+                </div>
+                <button class="ds-button" id="dub-analyze" disabled>Analyze video</button>
+            </section>
+            <section>
+                <h2 class="ds-label">Saved projects</h2>
+                <select class="ds-display ds-display--notch" aria-label="Saved projects" id="dub-projects"><option value="">Open a saved project…</option></select>
+                <p class="ds-display readout" id="dub-project-status" role="status"></p>
+                <div class="actions">
+                    <button class="ds-button" id="dub-refresh-projects">Refresh</button>
+                    <button class="ds-button" id="dub-save" disabled>Save now</button>
+                </div>
+            </section>
+        </div>
+        <section id="dub-preview-wrap" hidden>
+            <h2 class="ds-label">Original video</h2>
+            <ds-player><video id="dub-preview" controls playsinline></video></ds-player>
+        </section>
+        <section id="dub-editor" hidden>
+            <div id="dub-segments">
+                <div class="timeline-tools">
+                    <h2 class="ds-label">Dialogue</h2>
+                    <span id="timecode" class="ds-display">0:00.000</span>
+                    <button class="ds-button" id="zoom-out" aria-label="Zoom out">−</button>
+                    <button class="ds-button" id="zoom-fit">Fit</button>
+                    <button class="ds-button" id="zoom-in" aria-label="Zoom in">+</button>
+                    <button class="ds-button" id="lock-timing" aria-pressed="true" aria-describedby="timeline-hint">Lock timing</button>
+                    <button class="ds-button" id="dub-add-line">Add line</button>
+                </div>
+                <div id="timeline" tabindex="0" role="region" aria-label="Dialogue timeline">
+                    <div id="tracks">
+                        <div id="ruler"></div>
+                        <div id="lanes"></div>
+                        <div id="playhead"></div>
+                    </div>
+                </div>
+                <p id="timeline-hint">Drag lines between speakers without changing their timing. Unlock to move or trim them.</p>
+                <p class="ds-display readout" id="dub-validation" role="alert" hidden></p>
+                <div id="line-editor" hidden>
+                    <div class="line-fields">
+                        <label class="ds-label">Speaker<select id="line-speaker" class="ds-display ds-display--notch"></select></label>
+                        <label class="ds-label">Start (s)<input id="line-start" class="ds-display" type="number" min="0" step="0.001"></label>
+                        <label class="ds-label">End (s)<input id="line-end" class="ds-display" type="number" min="0" step="0.001"></label>
+                    </div>
+                    <textarea class="ds-display" id="line-text" maxlength="5000" aria-label="Selected line" placeholder="Enter dialogue"></textarea>
+                    <div class="line-tools">
+                        <button class="ds-button" id="line-play">Play line</button>
+                        <fieldset id="timing-tools" disabled>
+                            <button class="ds-button" id="line-in">Set start</button>
+                            <button class="ds-button" id="line-out">Set end</button>
+                            <button class="ds-button" id="line-split">Split</button>
+                        </fieldset>
+                        <button class="ds-button" id="line-remove">Remove</button>
+                    </div>
+                </div>
+            </div>
+            <h2 class="ds-label">Speakers</h2>
+            <div id="dub-speakers"></div>
+            <button class="ds-button" id="dub-add-speaker">Add speaker</button>
+            <p>The dubbed dialogue replaces the entire original soundtrack.</p>
+        </section>
+        <footer>
+            <p class="ds-display readout" id="dub-status" role="status"></p>
+            <ds-progress segments="64" id="dub-meter" hidden>
+                <label class="ds-display" for="dub-progress" id="dub-stage" aria-live="polite"></label>
+                <progress id="dub-progress" max="100" value="0"></progress>
+            </ds-progress>
+            <div class="job-actions">
+                <button class="ds-button" id="dub-render" hidden>Render dubbed video</button>
+                <button class="ds-button" id="dub-stop" hidden>Stop</button>
+                <button class="ds-button" id="dub-logs" aria-haspopup="dialog" hidden>Job details</button>
+            </div>
+        </footer>
+        <section id="dub-output" hidden>
+            <h2 class="ds-label">Dubbed video</h2>
+            <ds-player><video id="dub-player" controls playsinline></video></ds-player>
+            <a class="ds-button" id="dub-download" download="dubbed.mp4">Download MP4</a>
+        </section>
+    </fieldset>
+    <dialog id="job-details" aria-labelledby="job-title">
+        <form method="dialog">
+            <h2 class="ds-label" id="job-title">Job details</h2>
+            <pre class="ds-display" id="log" tabindex="0" aria-label="Job log"></pre>
+            <div class="actions">
+                <button class="ds-button" autofocus>Close</button>
+            </div>
+        </form>
+    </dialog>
     <dialog id="options" aria-labelledby="options-title">
         <form method="dialog" id="preferences">
             <h2 class="ds-label" id="options-title">Advanced training settings</h2>
