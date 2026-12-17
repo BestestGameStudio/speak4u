@@ -1,6 +1,14 @@
 # Speak4U
 
-## Start from the Mac release
+## Install the Mac app
+
+Open the DMG and drag **Speak4U** into **Applications**. On first launch,
+Speak4U downloads and verifies the engine, including Python, MLX and FFmpeg.
+The engine is cached for offline use. Models download on first use. The default workspace is
+`~/Documents/Speak4U/`. To use existing voices, select **Speak4U → Choose
+Workspace…**, choose the folder containing `runs/`, then reopen the app.
+
+## Start from the optional browser launcher ZIP
 
 Use an Apple silicon Mac with native Python 3.11 or newer and FFmpeg.
 With Homebrew you can install both with `brew install python ffmpeg`.

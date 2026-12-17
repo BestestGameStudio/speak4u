@@ -18,13 +18,14 @@ quote = '$(subst ','"'"',$(1))'
 option = $(if $(strip $(2)),$(1) $(call quote,$(2)))
 voiceu = $(call quote,$(CLI))
 
-.PHONY: help setup dev build test release ui prepare train resume speak evaluate bind-voice args
+.PHONY: help setup dev build mac test release ui prepare train resume speak evaluate bind-voice args
 
 help:
 	@printf '%s\n' \
 	  'make setup                                    Install into .venv' \
 	  'make dev                                      Start Speak4U on port 8766 (override PORT)' \
 	  'make build                                    Build the wheel and Mac launcher ZIP in dist/' \
+	  'make mac                                      Build Speak4U.app, installer DMG and engine archive' \
 	  'make test                                     Run Python and JavaScript tests' \
 	  'make release                                  Build, test and verify local release packages' \
 	  'make ui                                       Start original Voiceu Studio on port 8765' \
@@ -55,7 +56,10 @@ test:
 	$(call quote,$(VENV)/bin/python) -m unittest discover -s tests
 	node --test tests/*.test.* packages/reactive-ui/test/reactive.test.js
 
-release: build test
+mac: build
+	$(call quote,$(VENV)/bin/python) scripts/package_macos.py
+
+release: mac test
 	$(call quote,$(VENV)/bin/python) scripts/check_release.py
 
 ui:

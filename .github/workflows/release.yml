@@ -30,7 +30,9 @@ jobs:
       - name: Install dependencies
         run: |
           test "$(uname -m)" = arm64
-          command -v ffmpeg || brew install ffmpeg
+          brew list --versions ffmpeg >/dev/null || brew install ffmpeg
+          python -m pip install uv==0.11.32
+          uv python install 3.14
           make setup
       - name: Build, test and verify packaged app
         run: make release
@@ -64,13 +66,19 @@ jobs:
         run: |
           set -euo pipefail
           version="${RELEASE_TAG#v}"
-          packages=("Speak4U-${version}-macos-arm64.zip" "voiceu-${version}-py3-none-any.whl" SHA256SUMS)
+          packages=("Speak4U-${version}-macos-arm64-engine.tar.gz" "Speak4U-${version}-macos-arm64.dmg" "Speak4U-${version}-macos-arm64.zip" "voiceu-${version}-py3-none-any.whl" SHA256SUMS)
           for file in "${packages[@]}"; do test -s "$file"; done
           sha256sum --check SHA256SUMS
           if gh release view "$RELEASE_TAG" --json isDraft > release-state.json 2>/dev/null; then
             jq -e '.isDraft == true' release-state.json || { echo "Already published"; exit 1; }
           else
-            gh release create "$RELEASE_TAG" --verify-tag --draft --generate-notes --title "Speak4U $RELEASE_TAG"
+            dmg="https://github.com/$GH_REPO/releases/download/$RELEASE_TAG/Speak4U-${version}-macos-arm64.dmg"
+            gh release create "$RELEASE_TAG" --verify-tag --draft --generate-notes --title "Speak4U $RELEASE_TAG" \
+              --notes "[Download Speak4U for Apple silicon]($dmg)
+
+          Open the DMG and drag Speak4U into Applications. On first launch, Speak4U downloads and verifies its voice engine (about 550 MB). Models download on first use.
+
+          The app is ad hoc signed and has not been notarized by Apple. macOS may block a downloaded copy."
           fi
           gh release upload "$RELEASE_TAG" "${packages[@]}" --clobber
           gh release edit "$RELEASE_TAG" --draft=false

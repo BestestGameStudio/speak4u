@@ -1,8 +1,51 @@
 # Speak4U
 
-A local CLI for preparing personal speech recordings, fine-tuning Spark-TTS 0.5B or Qwen3-TTS 0.6B Base with MLX LoRA, synthesizing speech, and producing held-out comparisons.
+Train a voice, generate speech, listen to books and dub video locally on an Apple silicon Mac.
 
-## New UI
+## Install Speak4U
+
+[Download Speak4U 1.0.0 for Apple silicon](https://github.com/BestestGameStudio/speak4u/releases/download/v1.0.0/Speak4U-1.0.0-macos-arm64.dmg)
+
+Open the DMG and drag **Speak4U** into **Applications**.
+On first launch, Speak4U downloads the matching
+voice engine (about 550 MB) from GitHub, verifies its SHA-256 checksum and
+installs Python, MLX and FFmpeg in `~/Library/Application Support/Speak4U/Engines/`.
+Subsequent launches reuse the installed engine. Models download separately
+on first use. With the engine and models cached, you can work offline.
+
+If setup fails, choose **Retry** or use **Choose Archive…** to select the
+`-engine.tar.gz` file from the same release. The app is ad hoc
+signed and has not been notarized by Apple, so macOS may block a downloaded copy.
+
+Your recordings, voices and output live in `~/Documents/Speak4U/` by default.
+To reuse existing voices, select **Speak4U → Choose Workspace…**, choose
+the folder that contains `runs/` and reopen the app.
+
+## See it in action
+
+These browser recordings use sample data and simulated jobs. Processing times are illustrative.
+
+### Generate speech
+
+Choose a model for pacing, pauses and intonation. Preview a reference clip
+to choose who the voice sounds like, then type a message and generate speech.
+
+![Selecting a reference, previewing audio and generating speech](docs/media/generate.gif)
+
+### Listen to a book
+
+Open a PDF or EPUB, pick a starting page and press **Read aloud**.
+Follow the highlight as the narrator turns the pages.
+
+![Narration highlighting passages across two illustrated pages](docs/media/listen.gif)
+
+### Train a voice
+
+Add recordings, prepare clips and follow the progress of a training run.
+
+![Preparing clips and training a voice with sample recordings](docs/media/train.gif)
+
+## Run the browser UI from source
 
 On an Apple silicon Mac with Python 3.11 or newer and FFmpeg, run the following
 from the checkout. The new UI serves local HTML, JavaScript and CSS directly.
@@ -23,15 +66,29 @@ Run `make build` after setup to create the Python wheel, Apple silicon launcher
 ZIP and `SHA256SUMS` in `dist/`. The wheel includes both UIs, the CLI and local
 fonts. Recordings, models and generated audio stay in your workspace.
 
+For the desktop build, install Xcode Command Line Tools and run the following
+on Apple silicon after setup.
+
+```sh
+brew install uv ffmpeg
+uv python install 3.14
+make mac
+```
+
+This also builds the wheel and ZIP, creates `build/Speak4U.app` and adds the
+DMG and matching engine archive to `dist/`. Launch `build/Speak4U.app`
+to install the local engine before publication. The minimum macOS version depends on the bundled libraries.
+Check it with `plutil -extract LSMinimumSystemVersion raw build/Speak4U.app/Contents/Info.plist`.
+
 Run `make test` for the Python and JavaScript suites (Node 24 recommended).
-`make release` runs the build, tests and a smoke test that starts the packaged
-server in a temporary workspace. All three commands run locally.
+`make release` builds all packages, runs the tests, checks the disk image and
+signature, and launches the desktop UI and browser server in temporary workspaces.
 
 The [release workflow](.github/workflows/release.yml) follows FontU's tag
 convention. Set the version in `pyproject.toml`, commit the change and push
 the matching tag on the intended release commit. For example, for version
-`0.1.0`, run `git tag v0.1.0` followed by `git push origin v0.1.0`. This
-publishes a GitHub Release after the macOS job passes and all three files
+`1.0.0`, run `git tag v1.0.0` followed by `git push origin v1.0.0`. This
+publishes a GitHub Release after the macOS job passes and all five files
 are uploaded to a draft. Reruns can resume a draft and leave published releases
 alone. Manual workflow runs only build and verify the downloadable artifacts.
 

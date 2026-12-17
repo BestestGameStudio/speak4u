@@ -1,0 +1,17 @@
+huggingface_hub==2.6.0
+mistral_common==1.13.1
+mlx==0.32.5
+mlx-audio==0.6.5
+mlx-embeddings==0.1.0
+mlx-lm==0.32.2
+mlx-metal==0.32.5
+mlx-tune==0.6.0
+mlx-vlm==0.7.6
+mlx-whisper==0.4.3
+numpy==2.5.5
+pymupdf==1.28.2
+safetensors==0.8.0
+scipy==1.18.1
+tokenizers==0.23.3
+torch==2.15.0
+transformers==5.26.0
