@@ -1,5 +1,0 @@
-mlx-tune[audio]
-mlx-whisper
-soundfile
-numpy
-scipy

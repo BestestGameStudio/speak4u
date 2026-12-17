@@ -1,15 +1,26 @@
 # Speak4U
 
-From the repository root, use the existing Voiceu virtual environment.
+## Start from the Mac release
 
-```sh
-.venv/bin/python -m packages.training
-```
+Use an Apple silicon Mac with native Python 3.11 or newer and FFmpeg.
+With Homebrew you can install both with `brew install python ffmpeg`.
+Unzip the download and run `Start-Speak4U.command` from the extracted
+folder. You can also run `bash Start-Speak4U.command` in Terminal.
 
-Open [the training screen](http://127.0.0.1:8766). Use `--port` to choose
-another port or `--workspace` to select another workspace. The original
-Studio launcher is unchanged. Each server has its own job queue, so avoid
-running jobs against the same workspace in both at once.
+The launcher installs dependencies on first use and opens the browser.
+It stores its versioned Python environment in
+`~/Library/Application Support/Speak4U/` and your recordings, adapters
+and audio in `~/Documents/Speak4U/`. Set `SPEAK4U_WORKSPACE` to use
+another folder. First use requires internet for dependencies and model
+downloads. Keep Terminal open while using Speak4U. Press Control-C to stop.
+
+## Start from the checkout
+
+Run `make setup` once, then `make dev` from the repository root.
+Open [Speak4U](http://127.0.0.1:8766). Use `make dev PORT=18766` to
+choose another port or `make dev WORKSPACE=/path/to/folder` to select
+another workspace. Each server has its own job queue, so avoid running
+jobs against the same workspace from multiple servers at once.
 
 Use the top-right dial to switch between Train, Generate, Listen and Dub. Click either side of
 the knob, turn it, or use the readout and arrow keys. Switching modes keeps

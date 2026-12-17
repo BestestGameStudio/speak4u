@@ -1,6 +1,39 @@
-# voiceu
+# Speak4U
 
 A local CLI for preparing personal speech recordings, fine-tuning Spark-TTS 0.5B or Qwen3-TTS 0.6B Base with MLX LoRA, synthesizing speech, and producing held-out comparisons.
+
+## New UI
+
+On an Apple silicon Mac with Python 3.11 or newer and FFmpeg, run the following
+from the checkout. The new UI serves local HTML, JavaScript and CSS directly.
+
+```sh
+make setup
+make dev
+```
+
+Open [Speak4U](http://127.0.0.1:8766) for Train, Generate, Listen and Dub.
+Use `make dev PORT=18766` for a different port or set `WORKSPACE` to an existing
+folder. See the [UI guide](packages/training/README.md) for playback and saving.
+`make ui` still starts the original Studio.
+
+## Build and release
+
+Run `make build` after setup to create the Python wheel, Apple silicon launcher
+ZIP and `SHA256SUMS` in `dist/`. The wheel includes both UIs, the CLI and local
+fonts. Recordings, models and generated audio stay in your workspace.
+
+Run `make test` for the Python and JavaScript suites (Node 24 recommended).
+`make release` runs the build, tests and a smoke test that starts the packaged
+server in a temporary workspace. All three commands run locally.
+
+The [release workflow](.github/workflows/release.yml) follows FontU's tag
+convention. Set the version in `pyproject.toml`, commit the change and push
+the matching tag on the intended release commit. For example, for version
+`0.1.0`, run `git tag v0.1.0` followed by `git push origin v0.1.0`. This
+publishes a GitHub Release after the macOS job passes and all three files
+are uploaded to a draft. Reruns can resume a draft and leave published releases
+alone. Manual workflow runs only build and verify the downloadable artifacts.
 
 ## Run with Make
 
@@ -18,7 +51,7 @@ make args CMD=speak
 
 Set `RUN` to a new directory for a separate training run. The default output for `make speak` is `output/Mitra.wav` for the Mitra voice. Use `TEXT_FILE` for long passages or text with shell punctuation. `make evaluate` needs validation clips in the manifest.
 
-## Use the browser UI
+## Original Voiceu Studio
 
 Run `make ui` and open [Voiceu Studio](http://127.0.0.1:8765). In **Generate**, choose a voice, enter text, and click **Generate speech**. In **Train → Add recordings**, select an existing folder or enter a new folder name. Upload audio files or click **Record with microphone** to capture up to 30 seconds. Preview your take and click **Save to recordings**. Studio saves the audio under `VoiceRecordings/` and selects the folder. Click **Prepare clips** to segment and transcribe it before training. Progress stays visible in either tab.
 

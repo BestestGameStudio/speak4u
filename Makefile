@@ -18,12 +18,16 @@ quote = '$(subst ','"'"',$(1))'
 option = $(if $(strip $(2)),$(1) $(call quote,$(2)))
 voiceu = $(call quote,$(CLI))
 
-.PHONY: help setup ui prepare train resume speak evaluate bind-voice args
+.PHONY: help setup dev build test release ui prepare train resume speak evaluate bind-voice args
 
 help:
 	@printf '%s\n' \
 	  'make setup                                    Install into .venv' \
-	  'make ui                                       Start Voiceu Studio on this Mac' \
+	  'make dev                                      Start Speak4U on port 8766 (override PORT)' \
+	  'make build                                    Build the wheel and Mac launcher ZIP in dist/' \
+	  'make test                                     Run Python and JavaScript tests' \
+	  'make release                                  Build, test and verify local release packages' \
+	  'make ui                                       Start original Voiceu Studio on port 8765' \
 	  'make prepare                                  Segment and transcribe recordings' \
 	  'make train STEPS=200                          Train an adapter' \
 	  'make resume STEPS=50                          Continue from CHECKPOINT' \
@@ -39,11 +43,23 @@ help:
 
 setup:
 	$(call quote,$(PYTHON)) -m venv $(call quote,$(VENV))
-	$(call quote,$(VENV)/bin/python) -m pip install -e .
+	$(call quote,$(VENV)/bin/python) -m pip install "setuptools>=77" -e .
 
-PORT ?= 8765
+dev:
+	$(call quote,$(VENV)/bin/python) -m packages.training --port $(call quote,$(or $(PORT),8766)) $(call option,--workspace,$(WORKSPACE))
+
+build:
+	$(call quote,$(VENV)/bin/python) scripts/package_release.py
+
+test:
+	$(call quote,$(VENV)/bin/python) -m unittest discover -s tests
+	node --test tests/*.test.* packages/reactive-ui/test/reactive.test.js
+
+release: build test
+	$(call quote,$(VENV)/bin/python) scripts/check_release.py
+
 ui:
-	$(call quote,$(VENV)/bin/python) -m voiceu.web --port $(call quote,$(PORT))
+	$(call quote,$(VENV)/bin/python) -m voiceu.web --port $(call quote,$(or $(PORT),8765))
 
 ifeq ($(OFFLINE),1)
 export HF_HUB_OFFLINE := 1

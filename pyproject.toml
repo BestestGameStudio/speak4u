@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -22,9 +22,22 @@ dependencies = [
 
 [project.scripts]
 voiceu = "voiceu.cli:main"
+speak4u = "speak4u_ui.training.__main__:main"
 
 [tool.setuptools]
-packages = ["voiceu"]
+packages = ["voiceu", "speak4u_ui", "speak4u_ui.training"]
+package-dir = {speak4u_ui = "packages"}
+include-package-data = false
 
 [tool.setuptools.package-data]
 voiceu = ["web.html", "recorder-worklet.js", "singing-editor.js", "listen.js", "dub.js"]
+
+speak4u_ui = [
+    "reactive-ui/*.js",
+    "design-system/styles/*.css",
+    "design-system/components/*/*.css",
+    "design-system/components/*/*.js",
+    "design-system/fonts/*.woff2",
+    "design-system/fonts/*.txt",
+]
+"speak4u_ui.training" = ["index.html", "*.css", "*.js"]

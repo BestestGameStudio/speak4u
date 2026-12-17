@@ -85,11 +85,16 @@ class TrainingHandler(Handler):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8766)
+    parser.add_argument("--open", action="store_true", help="Open Speak4U in the default browser")
     parser.add_argument("--workspace", type=Path, default=Path.cwd())
     args = parser.parse_args()
     workspace = TrainingWorkspace(args.workspace.resolve())
     with ThreadingHTTPServer(("127.0.0.1", args.port), partial(TrainingHandler, workspace)) as server:
-        print(f"Training screen at http://127.0.0.1:{server.server_port}", flush=True)
+        url = f"http://127.0.0.1:{server.server_port}"
+        print(f"Speak4U at {url}", flush=True)
+        if args.open:
+            import webbrowser
+            webbrowser.open(url)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
