@@ -40,6 +40,10 @@
                                     <output id="clips" class="ds-display" for="folder"></output>
                                 </div>
                             </div>
+                            <div id="rebuild" hidden>
+                                <label><input type="checkbox" id="refresh" aria-describedby="replacement"> Rebuild clips and transcripts</label>
+                                <p id="replacement">Starting training will replace this folder’s clips and erase transcript edits. Original recordings stay intact.</p>
+                            </div>
                         </div>
                         <div id="files" hidden>
                             <input type="file" hidden multiple accept=".wav,.flac,.m4a,.mp3,.aif,.aiff,.ogg" id="picker">
@@ -70,36 +74,44 @@
                 </div>
             </section>
             <section>
-                <h2 class="ds-label"><b>02</b> Set up voice</h2>
+                <h2 class="ds-label"><b>02</b> Name your voice</h2>
                 <label for="voice" class="ds-label">Voice name</label>
-                <input class="ds-display" id="voice" maxlength="80" required placeholder="e.g. Alex">
+                <input class="ds-display" id="voice" aria-describedby="destination" maxlength="80" required placeholder="e.g. Alex">
                 <p id="destination"></p>
-                <details>
-                    <summary>Training settings</summary>
-                    <label class="ds-label" for="model">Base model</label>
-                    <select class="ds-display ds-display--notch" id="model"></select>
-                    <label class="ds-label" for="steps">Optimizer steps</label>
-                    <ds-stepper><input class="ds-display" id="steps" type="number" min="1" required value="200"></ds-stepper>
-                    <label id="rebuild" hidden><input type="checkbox" id="refresh"> Replace prepared clips and transcripts</label>
-                </details>
-                <p id="settings"></p>
+                <div class="options">
+                    <div>
+                        <span class="ds-label">Training settings</span>
+                        <output id="settings">Default</output>
+                    </div>
+                    <button type="button" class="ds-button" id="advanced" aria-haspopup="dialog">Advanced</button>
+                </div>
             </section>
         </fieldset>
         <footer>
-            <div class="line">
-                <div>
-                    <h2 class="ds-label"><b>03</b> Training</h2>
-                    <p id="message" role="status">Checking recordings…</p>
-                </div>
-                <button class="ds-button" disabled id="start">Start training</button>
-                <button class="ds-button" type="button" hidden id="stop">Stop</button>
-            </div>
-            <ds-progress>
+            <ds-progress segments="64">
                 <label class="ds-display" for="progress" id="stage" aria-live="polite">Idle</label>
                 <progress id="progress" max="100" value="0"></progress>
             </ds-progress>
+            <p id="message" role="status">Checking recordings…</p>
+            <button class="ds-button" disabled id="start">Start training</button>
+            <button class="ds-button" type="button" hidden id="stop">Stop</button>
             <details id="logs" hidden><summary>Job details</summary><pre id="log"></pre></details>
         </footer>
     </form>
+    <dialog id="options" aria-labelledby="options-title">
+        <form method="dialog" id="preferences">
+            <h2 class="ds-label" id="options-title">Advanced training settings</h2>
+            <label class="ds-label" for="model">Base model</label>
+            <select class="ds-display ds-display--notch" id="model"></select>
+            <label class="ds-label" for="steps">Optimizer steps</label>
+            <ds-stepper><input class="ds-display" id="steps" type="number" min="1" required value="50" aria-describedby="steps-help"></ds-stepper>
+            <p id="steps-help">More steps take longer to train.</p>
+            <div class="actions">
+                <button type="button" class="ds-button" id="defaults">Restore defaults</button>
+                <button type="button" class="ds-button" id="cancel">Cancel</button>
+                <button class="ds-button" id="apply">Apply</button>
+            </div>
+        </form>
+    </dialog>
 </main>
 </html>

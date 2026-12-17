@@ -8,6 +8,8 @@ const sourceButtons = el('source').querySelectorAll('button');
 let source = 'folder';
 const folder = el('folder'), voice = el('voice');
 const model = el('model'), steps = el('steps'), player = el('player');
+const options = el('options');
+let settings;
 const message = signal('Checking recordings…');
 const stage = signal('Idle');
 bind(el('message'), 'textContent', message);
@@ -39,7 +41,8 @@ function update() {
     el('recordings').value = data?.files ?? '—';
     el('clips').value = data?.clips ?? '—';
     el('rebuild').hidden = !data?.manifest;
-    el('settings').textContent = model.selectedOptions[0].text + ' · ' + steps.value + ' steps';
+    el('settings').textContent = settings.model === inventory.default && settings.steps === Number(steps.defaultValue)
+        ? 'Default' : inventory.models[settings.model] + ' · ' + settings.steps + ' steps';
     el('destination').textContent = runName() ? 'Saves to runs/' + runName() : 'Enter a name with letters or numbers.';
     const problem = saved && !data ? 'Choose a folder or switch to Audio files.'
         : saved && data.manifest && !data.clips && !el('refresh').checked ? 'Clips are incomplete. Check the transcripts or choose to replace them.'
@@ -47,11 +50,12 @@ function update() {
         : !saved && !batch().length ? (source === 'mic' ? 'Record a take to begin.' : 'Choose one or more audio files.')
         : !runName() ? 'Enter a voice name.'
         : alreadyUsed(runName()) ? 'This name is already in use. Choose another.'
-        : !steps.validity.valid ? 'Enter a positive whole number of optimizer steps.' : '';
+        : '';
     el('start').disabled = !!recording || !!problem;
     if (!busy && !recording) {
-        message.set(problem || (reuse ? (data.changed ? 'Recordings changed. Using saved clips unless you replace them.' : 'Ready to train with the prepared clips.')
-            : 'Clips will be prepared automatically before training.'));
+        message.set(problem || (reuse && data.changed ? 'Recordings changed. Using saved clips unless you replace them.'
+            : saved && el('refresh').checked ? 'Training will replace saved clips and transcript edits.'
+            : ''));
         stage.set(problem ? 'Waiting' : 'Ready');
         el('progress').value = 0;
     }
@@ -146,7 +150,7 @@ async function load() {
     if (Object.hasOwn(inventory.folders, current)) folder.value = current;
     if (!model.length) {
         for (const [value,name] of Object.entries(inventory.models)) model.add(new Option(name, value));
-        model.value = inventory.default;
+        settings = { model: inventory.default, steps: Number(steps.defaultValue) };
         if (!folder.length) source = 'files';
     }
     showSource();
@@ -161,7 +165,21 @@ for (const button of sourceButtons) {
 }
 folder.onchange = showSource;
 voice.oninput = () => { voice.dataset.edited = 'true'; update(); };
-model.onchange = steps.oninput = el('refresh').onchange = update;
+el('refresh').onchange = update;
+el('advanced').onclick = () => {
+    model.value = settings.model;
+    steps.value = settings.steps;
+    options.showModal();
+};
+el('defaults').onclick = () => {
+    model.value = inventory.default;
+    steps.value = steps.defaultValue;
+};
+el('cancel').onclick = () => options.close();
+el('preferences').onsubmit = () => {
+    settings = { model: model.value, steps: steps.valueAsNumber };
+    update();
+};
 el('take').onchange = preview;
 el('browse').onclick = () => el('picker').click();
 el('picker').onchange = event => {
@@ -257,8 +275,7 @@ async function processJob(task) {
         activeJob = job.id;
         folder.value = job.folder;
         voice.value = job.run;
-        steps.value = job.steps;
-        model.value = job.model;
+        settings = { model: job.model, steps: job.steps };
         update();
         const done = await engine.follow(job, report);
         result = 'Voice saved to ' + done.output;
@@ -283,7 +300,7 @@ el('training').onsubmit = event => {
     const files = batch();
     const target = files ? run + '-' + crypto.randomUUID().slice(0, 8) : folder.value;
     const request = {
-        folder: target, run, model: model.value, steps: Number(steps.value),
+        folder: target, run, ...settings,
         replaceClips: !files && el('refresh').checked
     };
     processJob(async () => {

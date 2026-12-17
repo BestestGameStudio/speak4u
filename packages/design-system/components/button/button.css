@@ -22,7 +22,7 @@
     touch-action: manipulation;
 }
 
-.ds-button::before {
+.ds-button[aria-pressed]::before {
     content: "";
     flex: none;
     width: 0.5rem;
@@ -50,8 +50,7 @@
     color: var(--ds-accent);
 }
 
-.ds-button:enabled:is(:active, [data-preview="active"], [aria-pressed="true"])::before,
-.ds-button[aria-busy="true"]::before {
+.ds-button[aria-pressed="true"]::before {
     background: var(--ds-led);
     box-shadow: var(--ds-glow);
 }
@@ -70,23 +69,13 @@
     box-shadow: var(--ds-bevel), 0 2px var(--ds-recess), 0 3px 0 1px #ffffff15;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-    .ds-button[aria-busy="true"]::before {
-        animation: ds-button-pulse 1.6s ease-in-out infinite alternate;
-    }
-}
-
-@keyframes ds-button-pulse {
-    to { opacity: 0.48; }
-}
-
 @media (forced-colors: active) {
     .ds-button { border-color: ButtonText; }
     .ds-button:disabled { border-color: GrayText; }
     .ds-button[aria-pressed="true"] { border: 3px double Highlight; }
 }
 
-/* A bank of mechanically latched keys. The indicator stays on the chassis. */
+/* A bank of mechanically latched keys. */
 .ds-key-bank {
     display: grid;
     gap: 2px;
@@ -139,19 +128,6 @@
     box-shadow: 1px 0 #ffffff8c;
 }
 
-.ds-key::after {
-    content: "";
-    position: absolute;
-    left: calc(100% + 1rem);
-    top: calc(50% - 4px);
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--ds-recess);
-    box-shadow: inset 0 2px 3px #000, 0 1px #ffffff4a;
-    pointer-events: none;
-}
-
 .ds-key:enabled:hover > span { filter: brightness(1.12); }
 .ds-key:focus-visible { outline: none; }
 .ds-key:focus-visible > span { outline: 2px solid var(--ds-accent); outline-offset: -4px; }
@@ -165,11 +141,6 @@
         linear-gradient(90deg, #3f454e, #616974 7%, #363c44 10%, transparent 11%),
         linear-gradient(165deg, #343a44, #20252c);
     box-shadow: inset 0 4px 6px #0009, inset -6px 0 4px #0007, inset 0 -1px #ffffff36;
-}
-
-.ds-key:is(:enabled:active, [aria-pressed="true"])::after {
-    background: var(--ds-led);
-    box-shadow: var(--ds-glow);
 }
 
 .ds-key:disabled { cursor: not-allowed; }

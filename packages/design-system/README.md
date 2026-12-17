@@ -56,10 +56,10 @@ Hover, keyboard focus and a momentary press use native browser states. The
 preview uses `data-preview` only to hold those states for comparison.
 
 - For a toggle, set `aria-pressed` to `true` or `false` and keep the label stable.
+  Only toggles have an LED. It lights up when pressed.
 - For a running task, use `disabled` to block activation and `aria-busy="true"`
   to signal progress. Update the label and announce the result in an adjacent
   `<output>`. Restore the label and clear the busy state in a `finally` block.
-  The LED stays steady when the user prefers reduced motion.
 
 The button requires no JavaScript for styling. With Reactive UI, bind a busy
 signal to the native button properties and detach the bindings on cleanup.
@@ -73,7 +73,7 @@ const stopLabel = bind(button, 'textContent', busy, active => active ? 'Testing�
 ### Cassette keys
 
 Use a separate `ds-key-bank` with `ds-key` buttons for a flush left-edge
-selector. Leave space to the right for the stationary LEDs. The inner span
+selector. The inner span
 moves while the button’s hit area stays fixed. The host sets `aria-pressed`
 to keep the active choice recessed after release.
 
@@ -175,7 +175,7 @@ through a simulated task. Load the base styles before the component.
 </ds-progress>
 ```
 
-The optional LED label attaches to the lower right of the bar. Use the native
+The optional LED label attaches to the upper left of the bar. Use the native
 label’s `for` attribute to identify its progress element and update its text
 when the stage changes. The progress stylesheet imports the display styles.
 Update the native progress element’s `value` directly or use Reactive UI’s
