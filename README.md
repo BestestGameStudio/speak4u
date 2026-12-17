@@ -88,8 +88,8 @@ The [release workflow](.github/workflows/release.yml) follows FontU's tag
 convention. Set the version in `pyproject.toml`, commit the change and push
 the matching tag on the intended release commit. For example, for version
 `1.0.0`, run `git tag v1.0.0` followed by `git push origin v1.0.0`. This
-publishes a GitHub Release after the macOS job passes and all five files
-are uploaded to a draft. Reruns can resume a draft and leave published releases
+publishes the DMG and its matching engine after the macOS job passes.
+The optional launcher ZIP, Python wheel and checksums stay in the workflow artifacts. Reruns can resume a draft and leave published releases
 alone. Manual workflow runs only build and verify the downloadable artifacts.
 
 ## Run with Make
