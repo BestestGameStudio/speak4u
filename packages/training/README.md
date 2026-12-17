@@ -25,7 +25,8 @@ speaker unchanged.
 
 Type a message and select Generate & play. The result is saved as a WAV in
 `output/`. Use the result player to replay it or start playback manually if
-the browser blocks autoplay.
+the browser blocks autoplay. Stop generation keeps completed speech segments.
+Save WAV downloads the result, including a partial result after stopping.
 
 ## Listen
 
@@ -39,7 +40,13 @@ The title display uses the book metadata or falls back to the filename.
 Read aloud starts at the top of the displayed page. A highlight follows
 the spoken passage and the preview turns pages automatically. Pages without
 text can be viewed but need OCR for narration. Keep the tab open while
-listening. Stop leaves the current page selected.
+listening. Stop generation ends the job and keeps completed passages available
+in the player. The square Stop key only rewinds playback. You can replay the
+audio after it ends.
+
+Save WAV writes all passages ready at that moment to `output/audiobooks/`
+at the original speed and offers a download link. Save before starting a
+new reading or closing the tab to keep the audio.
 
 The player under the page shows the audio generated so far. Pause and resume
 at the same position, drag the timeline or skip ten seconds in either direction.

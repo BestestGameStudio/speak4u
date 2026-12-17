@@ -3,7 +3,6 @@
 from pathlib import Path
 
 import numpy as np
-import soundfile as sf
 
 
 def load_qwen(model_path: Path, model_name: str, max_seq_length: int):
@@ -40,11 +39,11 @@ def load_qwen(model_path: Path, model_name: str, max_seq_length: int):
 
 
 def write_qwen_speech(model, text, output, *, reference=None, reference_text=None,
-                      max_tokens=1250, longer_phrases=False):
+                      max_tokens=1250, longer_phrases=False, keep_partial=False):
     from mlx.core import float32
     from mlx_audio.utils import load_audio
 
-    from .cli import _join_speech, _passage_segments
+    from .cli import _passage_segments, _speech_output
 
     segments = list(_passage_segments(text, longer_phrases))
     if not segments:
@@ -55,23 +54,20 @@ def write_qwen_speech(model, text, output, *, reference=None, reference_text=Non
     sample_rate = model.sample_rate
     ref_audio = load_audio(str(Path(reference).expanduser()), sample_rate=sample_rate)
     ref_text = reference_text.strip() if reference_text else None
-    chunks = []
-    for index, (segment, paragraph_end) in enumerate(segments, 1):
-        print(f"Generating segment {index}/{len(segments)}", flush=True)
-        pieces = []
-        for result in model.generate(
-            text=segment, ref_audio=ref_audio, ref_text=ref_text or None, max_tokens=max_tokens,
-        ):
-            if result.token_count >= max_tokens:
-                raise SystemExit(
-                    f"Qwen3-TTS reached the token limit for segment {index}. Increase --max-tokens."
-                )
-            pieces.append(np.asarray(result.audio.astype(float32)).reshape(-1))
-        if not any(piece.size for piece in pieces):
-            raise SystemExit(f"Qwen3-TTS produced no audio for segment {index}.")
-        sentence_end = segment.rstrip("\"”’'").endswith((".", "?", "!"))
-        gap = 0.24 if paragraph_end else (0.12 if sentence_end else 0.04)
-        chunks.append((np.concatenate(pieces), gap))
-
-    sf.write(output, _join_speech(chunks, sample_rate), sample_rate)
-    print(f"Wrote {output}")
+    with _speech_output(output, sample_rate, keep_partial) as chunks:
+        for index, (segment, paragraph_end) in enumerate(segments, 1):
+            print(f"Generating segment {index}/{len(segments)}", flush=True)
+            pieces = []
+            for result in model.generate(
+                text=segment, ref_audio=ref_audio, ref_text=ref_text or None, max_tokens=max_tokens,
+            ):
+                if result.token_count >= max_tokens:
+                    raise SystemExit(
+                        f"Qwen3-TTS reached the token limit for segment {index}. Increase --max-tokens."
+                    )
+                pieces.append(np.asarray(result.audio.astype(float32)).reshape(-1))
+            if not any(piece.size for piece in pieces):
+                raise SystemExit(f"Qwen3-TTS produced no audio for segment {index}.")
+            sentence_end = segment.rstrip("\"”’'").endswith((".", "?", "!"))
+            gap = 0.24 if paragraph_end else (0.12 if sentence_end else 0.04)
+            chunks.append((np.concatenate(pieces), gap))

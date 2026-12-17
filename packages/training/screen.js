@@ -25,6 +25,7 @@ function showMode() {
     el('training').hidden = mode.value !== 'training';
     el('listen').hidden = !isListen;
     if (isListen) reader.load();
+    else reader.pause();
     el('generation').hidden = !isGeneration;
     if (isGeneration) loadingVoices = generation.load();
     el('dub-panel').hidden = !isDub;
@@ -407,7 +408,7 @@ try {
         }
     } else if (job?.action === 'speak') {
         lock(false);
-        if (active || job.status === 'done') {
+        if (active || job.status === 'done' || (job.status === 'stopped' && job.output)) {
             mode.value = 'generation';
             mode.dispatchEvent(new Event('change'));
             await loadingVoices;

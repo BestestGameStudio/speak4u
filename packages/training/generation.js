@@ -10,8 +10,10 @@ const message = el('speech-text');
 const generate = el('generate');
 const stop = el('speech-stop');
 const output = el('speech-output');
+const save = el('speech-save');
 
 export function setupGeneration(setBusy) {
+    let jobId;
     let models = [], clips = [], running = false, blocked = '', notice = '';
     const selected = () => models.find(item => item.path === model.value);
 
@@ -82,7 +84,7 @@ export function setupGeneration(setBusy) {
         setBusy(true);
         preview.pause();
         output.pause();
-        el('speech-player').hidden = true;
+        save.hidden = el('speech-player').hidden = true;
         stop.hidden = el('speech-meter').hidden = false;
         stop.disabled = true;
         generate.ariaBusy = 'true';
@@ -94,14 +96,25 @@ export function setupGeneration(setBusy) {
                 adapter: model.value, reference: clip?.path || '',
                 referenceText: clip?.transcript || '', text: message.value.trim()
             });
+            jobId = job.id;
             const done = await engine.follow(job, current => {
                 stop.disabled = current.status !== 'running';
                 if (current.status === 'stopping') notice = 'Stopping…';
                 else if (current.progress) notice = 'Generating segment ' + current.progress.join(' of ');
                 update();
-            });
+            }, {keepStopped: true});
+            if (!done.output) {
+                notice = 'Stopped before the first segment finished.';
+                return;
+            }
             output.src = '/audio?' + new URLSearchParams({file: done.output});
-            el('speech-player').hidden = false;
+            save.href = output.src;
+            save.download = done.output;
+            save.hidden = el('speech-player').hidden = false;
+            if (done.status === 'stopped') {
+                notice = 'Generation stopped. Play or save the completed segments.';
+                return;
+            }
             notice = 'Generated speech';
             if (!form.hidden && !existing) {
                 try { await output.play(); }
@@ -130,7 +143,7 @@ export function setupGeneration(setBusy) {
     };
     stop.onclick = async () => {
         stop.disabled = true;
-        try { await engine.stop(); }
+        try { await engine.stopJob(jobId); }
         catch (error) { notice = error.message; update(); stop.disabled = false; }
     };
     return {

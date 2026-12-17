@@ -40,7 +40,11 @@ export function setupReader(lockMode) {
     const prev = el('book-prev'), next = el('book-next');
     const read = el('book-read'), stop = el('book-stop');
     const playback = new BookPlayback();
-    playback.stop = cancel;
+    const save = el('book-save'), saved = el('book-saved');
+    let saving = false;
+    playback.addEventListener('durationchange', controls);
+    playback.addEventListener('play', controls);
+    playback.addEventListener('pause', controls);
     customElements.whenDefined('ds-player').then(() => { el('book-player').media = playback; });
     const speed = el('book-speed');
     for (const rate of [0.5, 0.75, 1, 1.1, 1.25, 1.5, 1.75, 2]) {
@@ -51,14 +55,16 @@ export function setupReader(lockMode) {
     let bookId, pages = [], current = 0, name = '', uploading = false, session, blocked = '';
 
     function controls() {
-        const locked = uploading || !!session;
+        const generating = session && !session.finished;
+        const locked = uploading || !!generating || saving;
+        save.disabled = saving || !playback.clips.length;
         open.disabled = locked;
         voice.disabled = locked || !voice.value;
         page.disabled = locked;
         prev.disabled = locked || current === 0;
         next.disabled = locked || current >= pages.length - 1;
-        read.hidden = !!session;
-        stop.hidden = !session;
+        read.hidden = !!generating;
+        stop.hidden = !generating;
         read.disabled = locked || !!blocked || !voice.value || !pages[current]?.text;
     }
 
@@ -129,7 +135,7 @@ export function setupReader(lockMode) {
         text.scrollTo(0, 0);
         status.textContent = blocked || (!content ? 'This page has no readable text.'
             : !voice.value ? 'Train a voice with a saved speaker first.'
-            : session ? 'Reading page ' + page.value : 'Read aloud starts at the top of this page.');
+            : session && !playback.paused ? 'Reading page ' + page.value : 'Read aloud starts at the top of this page.');
         controls();
     }
 
@@ -157,6 +163,7 @@ export function setupReader(lockMode) {
         try {
             if (book.size > 100 * 1024 * 1024) throw new Error('Choose a book up to 100 MB.');
             const result = await engine.openBook(book);
+            discard();
             enlarged = false;
             bookId = result.id;
             pages = bookId ? result.pages : bookPages(result.pages);
@@ -172,41 +179,74 @@ export function setupReader(lockMode) {
         finally { uploading = false; controls(); }
     };
 
-    prev.onclick = () => display(current - 1);
-    next.onclick = () => display(current + 1);
-    page.onchange = () => display(page.value && page.validity.valid ? page.valueAsNumber - 1 : current);
+    function browse(index) {
+        playback.pause();
+        playback.active = null;
+        display(index);
+    }
+    prev.onclick = () => browse(current - 1);
+    next.onclick = () => browse(current + 1);
+    page.onchange = () => browse(page.value && page.validity.valid ? page.valueAsNumber - 1 : current);
     page.onkeydown = event => { if (event.key === 'Enter') page.blur(); };
 
-    function finish(notice) {
-        highlight();
+    function discard() {
+        session?.controller.abort();
+        if (session?.context && !playback.context) session.context.close();
+        playback.clear();
         session = null;
+        saved.replaceChildren();
+        highlight();
+    }
+
+    function finish(active, notice) {
+        if (session !== active) return;
+        active.finished = true;
+        if (!playback.clips.length) discard();
         lockMode(false);
         status.textContent = notice;
         controls();
     }
 
-    async function cancel() {
-        if (!session) return;
+    async function stopGeneration() {
         const active = session;
-        highlight();
-        active.controller.abort();
+        if (!active || active.finished) return;
+        active.stopping = true;
         stop.disabled = true;
-        status.textContent = 'Stopping…';
+        status.textContent = 'Stopping generation…';
         if (!active.job) return;
-        try {
-            const job = await engine.stopReading(active.job.id);
-            if (job?.id === active.job.id && job.status === 'stopping') {
-                try { await engine.follow(job, () => {}); }
-                catch (error) { if (error.name !== 'AbortError') throw error; }
-            }
-            if (active === session) finish('Stopped.');
-        } catch (error) { status.textContent = error.message; stop.disabled = false; }
+        try { await engine.stopJob(active.job.id); }
+        catch (error) {
+            if (active !== session || active.finished) return;
+            active.stopping = false;
+            status.textContent = error.message;
+            stop.disabled = false;
+        }
     }
 
-    stop.onclick = cancel;
-    window.addEventListener('pagehide', () => { if (session) cancel(); });
+    stop.onclick = stopGeneration;
+    window.addEventListener('pagehide', () => {
+        if (session && !session.finished) stopGeneration();
+    });
+
+    save.onclick = async () => {
+        const count = playback.clips.length;
+        if (!count || saving) return;
+        saving = true;
+        saved.textContent = 'Saving audio…';
+        controls();
+        try {
+            const {file} = await engine.saveReading(playback.jobId, count);
+            const link = document.createElement('a');
+            link.download = file.split('/').at(-1);
+            link.href = '/audio?' + new URLSearchParams({file});
+            link.textContent = 'Download WAV';
+            saved.replaceChildren('Saved to output/' + file + ' · ', link);
+        } catch (error) { saved.textContent = error.message; }
+        finally { saving = false; controls(); }
+    };
 
     read.onclick = async () => {
+        discard();
         const first = current;
         const remaining = pages.slice(first);
         const controller = new AbortController();
@@ -219,50 +259,44 @@ export function setupReader(lockMode) {
         status.textContent = 'Preparing the first passage…';
         try {
             const context = active.context = new AudioContext();
-            active.signal.onabort = () => context.close();
             await context.resume();
-            if (active.signal.aborted) return finish('Stopped.');
+            if (active.stopping) return finish(active, 'Stopped before narration started.');
             active.job = await engine.listen({
                 book: name, adapter: voice.value, highlight: true,
                 sections: remaining.map(part => part.text), titles: remaining.map(part => part.title)
             });
-            if (active.signal.aborted) return cancel();
+            if (active.stopping) stopGeneration();
             const result = await playback.run(active, ([index, , start, end]) => {
                 if (current !== first + index) display(first + index);
                 highlight(start, end);
-            }, (paused, waiting, done) => {
-                const notice = paused ? 'Paused on page ' + page.value
+            }, (paused, waiting) => {
+                if (active.stopping && !active.finished) return;
+                const prefix = active.stopped ? 'Generation stopped. ' : '';
+                const notice = prefix + (paused ? playback.currentTime >= playback.duration
+                    ? 'Press Play to replay.' : 'Paused on page ' + page.value
                     : waiting ? 'Preparing narration…'
-                    : 'Reading page ' + page.value + (done ? '' : ' · Generating more audio…');
+                    : 'Reading page ' + page.value + (active.finished ? '' : ' · Generating more audio…'));
                 if (status.textContent !== notice) status.textContent = notice;
-            }, status);
-            if (!active.signal.aborted) {
-                context.close();
-                finish(result);
-            }
+            }, error => { status.textContent = error.message; });
+            active.stopped = result.status === 'stopped';
+            finish(active, !result.clips.length ? 'No complete passages to play.'
+                : active.stopped ? 'Generation stopped. Audio is ready to play or save.' : 'Audio ready.');
         } catch (error) {
-            if (active.signal.aborted && active.job) return;
-            if (active.job) await cancel();
-            else {
-                controller.abort();
-                finish(error.message);
-            }
-            status.textContent = error.message;
+            finish(active, error.message);
         }
     };
 
     return {
         load,
+        pause() { playback.pause(); },
         block(reason) { blocked = reason; status.textContent = reason; controls(); },
         reconnect(job) {
-            session = {job, controller: new AbortController()};
+            const active = session = {job, controller: new AbortController()};
             lockMode(true);
             stop.disabled = false;
             controls();
             status.textContent = 'A previous reading is still running. Stop it to open a book.';
-            engine.follow(job, () => {}).catch(() => {}).finally(() => {
-                if (session?.job === job) finish('Previous reading finished.');
-            });
+            engine.follow(job, () => {}).catch(() => {}).finally(() => finish(active, 'Previous reading finished.'));
         }
     };
 }

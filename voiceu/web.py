@@ -524,6 +524,8 @@ class Workspace:
         code = self.read_output(process)
         with self.lock:
             stopping = self.job["status"] == "stopping"
+            if stopping and self.job["action"] == "speak" and not (self.output / self.job["output"]).is_file():
+                self.job["output"] = None
             self.job["status"] = "stopped" if stopping else "done" if code == 0 else "failed"
             self.process = None
 

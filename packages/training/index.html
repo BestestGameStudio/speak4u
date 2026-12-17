@@ -137,10 +137,11 @@
         <footer hidden id="speech-footer">
             <p id="speech-status" class="ds-display readout" role="status"></p>
             <ds-progress hidden id="speech-meter" segments="64"><progress aria-label="Generating speech"></progress></ds-progress>
-            <button class="ds-button" hidden type="button" id="speech-stop">Stop</button>
+            <button class="ds-button" hidden type="button" id="speech-stop">Stop generation</button>
             <ds-player hidden id="speech-player" role="group" aria-label="Generated speech">
                 <audio id="speech-output" controls preload="metadata"></audio>
             </ds-player>
+            <a class="ds-button" id="speech-save" hidden download>Save WAV</a>
         </footer>
     </form>
     <div id="listen" hidden>
@@ -158,7 +159,7 @@
                 <select class="ds-display ds-display--notch" id="book-voice" disabled></select>
             </div>
             <button class="ds-button" id="book-read" disabled>Read aloud</button>
-            <button class="ds-button" id="book-stop" hidden>Stop</button>
+            <button class="ds-button" id="book-stop" hidden>Stop generation</button>
             <p id="book-status" class="ds-display readout" role="status"></p>
         </section>
         <section id="book-preview" hidden>
@@ -168,7 +169,11 @@
                 <input id="book-page" type="number" min="1" class="ds-display" inputmode="numeric">
                 <span class="ds-label" id="book-count"></span>
                 <button class="ds-button" id="book-next" aria-label="Next page">▶</button>
+                <div class="book-save">
+                    <button class="ds-button" id="book-save" disabled>Save WAV</button>
+                </div>
             </div>
+            <output id="book-saved" role="status"></output>
             <article tabindex="0" aria-label="Page preview" id="book-text" dir="auto"></article>
             <div class="book-playback">
                 <ds-player id="book-player" skip-seconds="10" role="group" aria-label="Audiobook playback"></ds-player>

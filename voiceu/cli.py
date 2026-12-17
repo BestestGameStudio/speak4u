@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+from contextlib import contextmanager
 import hashlib
 import json
 import math
@@ -525,9 +526,21 @@ def _generate_segment(spark, text, speaker, max_tokens, voice_tokens, reference_
     )
 
 
-def _write_speech(spark, text, output, *, reference=None, reference_text=None, speaker=None,
-                  max_tokens=1250, voice_tokens=None, longer_phrases=False):
+@contextmanager
+def _speech_output(output, sample_rate, keep_partial):
     chunks = []
+    try:
+        yield chunks
+    except KeyboardInterrupt:
+        if keep_partial and chunks:
+            sf.write(output, _join_speech(chunks, sample_rate), sample_rate)
+        raise
+    sf.write(output, _join_speech(chunks, sample_rate), sample_rate)
+    print(f"Wrote {output}")
+
+
+def _write_speech(spark, text, output, *, reference=None, reference_text=None, speaker=None,
+                  max_tokens=1250, voice_tokens=None, longer_phrases=False, keep_partial=False):
     segments = list(_passage_segments(text, longer_phrases))
     if not segments:
         raise SystemExit("Enter text to generate speech.")
@@ -542,19 +555,18 @@ def _write_speech(spark, text, output, *, reference=None, reference_text=None, s
             )
             if semantic_tokens:
                 reference_prefix = reference_text.strip(), semantic_tokens
-    for index, (segment, paragraph_end) in enumerate(segments, 1):
-        print(f"Generating segment {index}/{len(segments)}", flush=True)
-        audio, voice_tokens = _generate_segment(
-            spark, segment, speaker, max_tokens, voice_tokens, reference_prefix,
-        )
-        waveform = np.asarray(audio).reshape(-1)
-        if not waveform.size:
-            raise SystemExit(f"Spark-TTS produced no audio for segment {index}. Try a longer generation limit.")
-        sentence_end = segment.rstrip("\"”’'").endswith((".", "?", "!"))
-        gap = 0.24 if paragraph_end else (0.12 if sentence_end else 0.04)
-        chunks.append((waveform, gap))
-    sf.write(output, _join_speech(chunks, spark.sample_rate), spark.sample_rate)
-    print(f"Wrote {output}")
+    with _speech_output(output, spark.sample_rate, keep_partial) as chunks:
+        for index, (segment, paragraph_end) in enumerate(segments, 1):
+            print(f"Generating segment {index}/{len(segments)}", flush=True)
+            audio, voice_tokens = _generate_segment(
+                spark, segment, speaker, max_tokens, voice_tokens, reference_prefix,
+            )
+            waveform = np.asarray(audio).reshape(-1)
+            if not waveform.size:
+                raise SystemExit(f"Spark-TTS produced no audio for segment {index}. Try a longer generation limit.")
+            sentence_end = segment.rstrip("\"”’'").endswith((".", "?", "!"))
+            gap = 0.24 if paragraph_end else (0.12 if sentence_end else 0.04)
+            chunks.append((waveform, gap))
 
 
 def narrate(args):
@@ -584,7 +596,7 @@ def synthesize(args: argparse.Namespace, model=None) -> None:
         model = model if model is not None else _load_for_inference(args, args.adapter)
         write_qwen_speech(model, text, Path(args.output).expanduser(), reference=reference,
                           reference_text=transcript, max_tokens=args.max_tokens,
-                          longer_phrases=args.longer_phrases)
+                          longer_phrases=args.longer_phrases, keep_partial=getattr(args, "command", None) == "speak")
         return
     voice_tokens = None
     if args.adapter and not args.reference and not args.speaker:
@@ -599,7 +611,7 @@ def synthesize(args: argparse.Namespace, model=None) -> None:
     _write_speech(model, text, Path(args.output).expanduser(),
                   reference=args.reference, reference_text=args.reference_text,
                   speaker=args.speaker, max_tokens=args.max_tokens, voice_tokens=voice_tokens,
-                  longer_phrases=args.longer_phrases)
+                  longer_phrases=args.longer_phrases, keep_partial=getattr(args, "command", None) == "speak")
 
 
 def evaluate(args: argparse.Namespace) -> None:

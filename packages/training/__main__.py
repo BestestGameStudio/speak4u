@@ -64,6 +64,17 @@ class TrainingHandler(Handler):
         self.send_error(404)
 
     def do_POST(self):
+        if urlsplit(self.path).path == "/api/reading/save":
+            if self.headers.get("Host") != self.host or self.headers.get("Origin") != f"http://{self.host}":
+                return self.send_error(403)
+            query = parse_qs(urlsplit(self.path).query)
+            try:
+                path = self.workspace.save_reading(query["id"][0], int(query["count"][0]))
+            except ValueError as error:
+                return self.json({"error": str(error)}, 400)
+            except (OSError, RuntimeError, KeyError):
+                return self.json({"error": "Could not save the reading. Check the book and available space."}, 400)
+            return self.json({"file": path})
         if urlsplit(self.path).path not in (
             "/api/book", "/api/recordings", "/api/jobs", "/api/stop", "/api/dub/upload", "/api/dub/project", "/api/dub/take",
         ):

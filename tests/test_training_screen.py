@@ -78,6 +78,45 @@ class TrainingScreenTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 workspace.reference_audio(invalid)
 
+    def test_save_reading_copies_only_published_passages_in_order(self):
+        import numpy as np
+        import soundfile as sf
+
+        workspace = self.workspace
+        workspace.reading = TemporaryDirectory()
+        self.addCleanup(workspace.reading.cleanup)
+        root = Path(workspace.reading.name)
+        (root / "sections.json").write_text(json.dumps({"book": "Chapter 1"}))
+        workspace.reading_job = {"id": "sample", "clips": [[0, 1], [1, 1]], "status": "stopped"}
+        for index in range(3):
+            sf.write(root / f"{index}.wav", np.full(8000, index + 1, dtype="int16"), 8000)
+        for key, count in [("old", 1), ("sample", 0), ("sample", 3)]:
+            with self.assertRaises(ValueError):
+                workspace.save_reading(key, count)
+        first = workspace.save_reading("sample", 1)
+        both = workspace.save_reading("sample", 2)
+        self.assertEqual(both, workspace.save_reading("sample", 2))
+        workspace.reading.cleanup()
+        self.assertEqual(sf.info(workspace.output / first).frames, 8000)
+        samples, rate = sf.read(workspace.output / both, dtype="int16")
+        self.assertEqual(rate, 8000)
+        np.testing.assert_array_equal(samples, np.repeat([1, 2], 8000))
+
+    def test_interrupted_speech_keeps_only_complete_segments(self):
+        import numpy as np
+        import soundfile as sf
+        from voiceu.cli import _speech_output
+
+        path = self.workspace.root / "sample.wav"
+        for keep, complete in [(True, False), (False, True), (True, True)]:
+            with self.assertRaises(KeyboardInterrupt):
+                with _speech_output(path, 16000, keep) as chunks:
+                    if complete:
+                        chunks.append((np.ones(8000) * .25, 0))
+                    raise KeyboardInterrupt
+            self.assertEqual(path.exists(), keep and complete)
+        self.assertEqual(sf.info(path).frames, 8000)
+
     def test_unrelated_jobs_rejected(self):
         with self.assertRaises(ValueError):
             self.workspace.start({"action": "bind-voice"})

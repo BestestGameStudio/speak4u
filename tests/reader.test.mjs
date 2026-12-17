@@ -63,4 +63,27 @@ test('pause holds the original narration time when the audio clock advances', ()
     player.play();
     player.context.currentTime += 2;
     assert.equal(player.currentTime, 6);
+    player.pause();
+});
+
+
+test('stopping generation retains the final published clips for replay', async () => {
+    const player = new BookPlayback();
+    const context = {currentTime: 0, createGain: () => ({connect() {}, gain: {}}), close() {}};
+    const job = {id: 'reading', status: 'stopped', clips: [[0, 3], [1, 4]]};
+    const session = {context, job, signal: new AbortController().signal};
+    await player.run(session, () => {}, () => {}, assert.fail);
+    assert.equal(player.duration, 7);
+    assert.equal(player.paused, true);
+    player.schedule = () => {
+        player.sources.add({stop() {}});
+        player.scheduled = player.duration;
+    };
+    player.currentTime = 7;
+    player.play();
+    assert.equal(player.currentTime, 0);
+    player.currentTime = 4;
+    assert.equal(player.active.data[0], 1);
+    player.clear();
+    assert.equal(player.clips.length, 0);
 });

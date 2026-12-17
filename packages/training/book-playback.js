@@ -21,7 +21,7 @@ export class BookPlayback extends EventTarget {
         this.pause();
         this.position = Math.max(0, Math.min(time, this.duration));
         this.update();
-        if (playing) this.play();
+        if (playing && !(this.done && this.position === this.duration)) this.play();
     }
     set playbackRate(value) {
         const playing = !this.paused;
@@ -40,7 +40,9 @@ export class BookPlayback extends EventTarget {
 
     play() {
         if (!this.paused || !this.context || !this.clips.length) return;
+        if (this.done && this.position >= this.duration) this.position = 0;
         this.paused = false;
+        this.timer = setInterval(() => this.update(), 100);
         this.next = this.clips.findIndex(clip => clip.end > this.position);
         if (this.next < 0) this.next = this.clips.length;
         this.scheduled = this.position;
@@ -54,6 +56,7 @@ export class BookPlayback extends EventTarget {
         if (this.paused) return;
         this.position = this.currentTime;
         this.paused = true;
+        clearInterval(this.timer);
         this.generation++;
         for (const source of this.sources) source.stop();
         this.sources.clear();
@@ -71,7 +74,7 @@ export class BookPlayback extends EventTarget {
         }
         this.dispatchEvent(new Event('timeupdate'));
         const waiting = !this.paused && !this.sources.size;
-        if (waiting && this.done && this.next === this.clips.length) this.complete('End of book.');
+        if (waiting && this.done && this.next === this.clips.length) this.pause();
         else this.report(this.paused, waiting, this.done);
     }
 
@@ -106,45 +109,43 @@ export class BookPlayback extends EventTarget {
                 this.update();
             }
         } catch (error) {
-            if (token === this.generation) this.fail(error);
+            if (token === this.generation) {
+                this.pause();
+                this.fail(error);
+            }
         } finally {
             if (this.loading === token) this.loading = null;
         }
     }
 
-    async run({context, signal, job}, showClip, report) {
-        Object.assign(this, {context, signal, showClip, report, jobId: job.id});
+    clear() {
+        this.pause();
+        this.context?.close();
+        this.context = this.gain = null;
+        this.clips = [];
+        this.position = 0;
+        this.active = null;
+        this.done = false;
+        this.dispatchEvent(new Event('emptied'));
+    }
+
+    async run({context, signal, job}, showClip, report, fail) {
+        Object.assign(this, {context, signal, showClip, report, fail, jobId: job.id});
         this.gain = context.createGain();
         this.gain.connect(context.destination);
         this.syncVolume();
-        const {promise, resolve, reject} = Promise.withResolvers();
-        this.complete = resolve;
-        this.fail = reject;
-        signal.addEventListener('abort', () => resolve('Stopped.'), {once: true});
-        const timer = setInterval(() => { if (!this.paused) this.update(); }, 100);
-        engine.follow(job, state => {
+        return engine.follow(job, state => {
             if (signal.aborted) return;
-            this.done = state.status === 'done';
+            this.done = ['done', 'stopped'].includes(state.status);
             const first = this.clips.length === 0;
             while (this.clips.length < state.clips.length) {
                 const data = state.clips[this.clips.length];
                 const start = this.clips.at(-1)?.end ?? 0;
                 this.clips.push({data, start, end: start + data[1]});
             }
-            if (!this.clips.length && this.done) return resolve('No readable passages found.');
             this.dispatchEvent(new Event('durationchange'));
-            if (first) this.play();
-            else this.schedule();
-        }).catch(reject);
-        try { return await promise; }
-        finally {
-            clearInterval(timer);
-            this.pause();
-            this.context = this.gain = null;
-            this.clips = [];
-            this.position = 0;
-            this.active = null;
-            this.dispatchEvent(new Event('emptied'));
-        }
+            if (first && ['running', 'done'].includes(state.status)) this.play();
+            else if (!this.paused) this.schedule();
+        }, {keepStopped: true});
     }
 }

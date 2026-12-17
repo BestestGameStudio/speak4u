@@ -2,6 +2,8 @@
 from collections import deque
 import json
 from pathlib import Path
+import re
+from tempfile import TemporaryDirectory
 import sys
 from threading import Thread
 from uuid import uuid4
@@ -44,6 +46,37 @@ class TrainingWorkspace(Workspace):
     def __init__(self, root):
         super().__init__(root)
         self.books = BookPreview()
+
+    def save_reading(self, job_id, count):
+        import soundfile as sf
+
+        with self.lock:
+            job = self.reading_job
+            if not job or job["id"] != job_id or not 0 < count <= len(job["clips"]):
+                raise ValueError("Choose audio from the current reading.")
+            source = Path(self.reading.name)
+            title = json.loads((source / "sections.json").read_text(encoding="utf-8"))["book"]
+
+        # Only published clips are complete. Leave the generation lock free while copying.
+        folder = inside(self.output, "audiobooks")
+        folder.mkdir(parents=True, exist_ok=True)
+        name = re.sub(r"[^\w .-]", "_", title)[:48].strip(" .") or "Book"
+        destination = folder / f"{name}-{job_id[:8]}-{count}.wav"
+        if not destination.is_file():
+            rate = sf.info(source / "0.wav").samplerate
+            with TemporaryDirectory(dir=folder) as temp:
+                draft = Path(temp) / "audio.partial"
+                with sf.SoundFile(draft, "w", rate, 1, format="WAV", subtype="PCM_16") as output:
+                    for index in range(count):
+                        with sf.SoundFile(source / f"{index}.wav") as clip:
+                            if clip.samplerate != rate or clip.channels != 1:
+                                raise ValueError("Passage audio formats differ.")
+                            if (len(output) + len(clip)) * 2 >= 2**32 - 44:
+                                raise ValueError("This reading exceeds the WAV size limit.")
+                            for block in clip.blocks(blocksize=65536, dtype="int16"):
+                                output.write(block)
+                draft.replace(destination)
+        return destination.relative_to(self.output).as_posix()
 
     def reference_audio(self, key):
         inventory = self.inventory()

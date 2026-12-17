@@ -16,12 +16,12 @@ export const upload = (folder, file) => request('/api/recordings?' + new URLSear
     method: 'POST', headers: {'Content-Type': 'application/octet-stream'}, body: file
 });
 
-export async function follow(job, update) {
+export async function follow(job, update, {keepStopped = false} = {}) {
     const id = job.id;
     while (true) {
         if (job?.id !== id) throw new Error('Another job replaced this one. Check the workspace.');
         update(job);
-        if (job.status === 'done') return job;
+        if (job.status === 'done' || (keepStopped && job.status === 'stopped')) return job;
         if (job.status === 'stopped') throw new DOMException('Job stopped.', 'AbortError');
         if (job.status === 'failed') throw new Error(job.log.at(-1) || 'Job failed. Check job details.');
         await new Promise(resolve => setTimeout(resolve, 600));
@@ -45,6 +45,8 @@ export function voiceModels(adapters) {
 export const voiceOption = path => new Option(path.replace(/\/(final_adapter|adapters)$/, ''), path);
 export const openBook = file => request('/api/book', {method: 'POST', body: file});
 export const listen = params => post('/api/jobs', {action: 'listen', ...params});
-export const stopReading = id => request('/api/stop', {
+export const stopJob = id => request('/api/stop', {
     method: 'POST', headers: {'Content-Type': 'application/json', 'If-Match': id}, body: '{}', keepalive: true
 });
+
+export const saveReading = (id, count) => request('/api/reading/save?' + new URLSearchParams({id, count}), {method: 'POST'});
