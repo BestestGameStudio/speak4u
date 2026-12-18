@@ -107,19 +107,22 @@ export function createTimeline({ preview, playWindow, cancelSamplePlayback, proj
         position(selected);
         edit();
     }
-    const booth = createBooth(preview, projectId, voiceChanged);
-    el('line-record').onclick = () => {
-        const length = selected.end - selected.start;
-        if (!(length > 0 && selected.start >= 0 && selected.end <= duration)) {
-            hint.textContent = 'Fix this line’s start and end before recording.';
-            return;
+    function recordingProblem(line) {
+        const length = line.end - line.start;
+        if (!(length > 0 && line.start >= 0 && line.end <= duration)) {
+            return 'Fix this line’s start and end before recording.';
         }
-        if (length > 300) {
-            hint.textContent = 'Split lines longer than five minutes before recording.';
+        if (length > 300) return 'Split lines longer than five minutes before recording.';
+    }
+    const booth = createBooth(preview, projectId, voiceChanged, select, recordingProblem);
+    el('line-record').onclick = () => {
+        const problem = recordingProblem(selected);
+        if (problem) {
+            hint.textContent = problem;
             return;
         }
         cancelSamplePlayback();
-        booth(selected);
+        booth(lines, selected);
     };
     el('line-generated').onclick = () => {
         if (!isRecorded(selected)) return;

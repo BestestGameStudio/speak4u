@@ -174,13 +174,17 @@ header ds-dial {
 .voice-source span { margin-right:auto; }
 .clip.recorded::before { content:""; flex:none; align-self:center; margin-left:.35rem; width:.5rem; height:.5rem; border-radius:50%; background:#ff806a; }
 #booth { width:min(46rem,94vw); }
+.booth-lines { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:.75rem; margin-bottom:1rem; }
+#booth-line { width:100%; min-width:0; text-overflow:ellipsis; }
+#booth-keep:enabled { color:var(--ds-accent); }
 #booth-video { display:block; width:100%; max-height:42vh; background:#06080a; border-radius:5px; }
 #booth-script { font-size:1.55rem; max-height:18vh; overflow:auto; }
 #booth-progress { width:100%; margin-top:.8rem; accent-color:var(--ds-accent); }
-#booth-record { margin-right:auto; }
+#booth .actions { display:grid; grid-template-columns:1fr 1.35fr 1.55fr .8fr; }
+#booth .ds-button { padding-inline:.5rem; }
 #booth-record.recording { color:#ff806a; }
 @media(max-width:40rem) {
     .voice-source span { width:100%; }
-    #booth .actions { display:grid; grid-template-columns:1fr 1fr; }
+    #booth .actions { grid-template-columns:1fr 1fr; }
     #booth .ds-button { margin:0; font-size:.9rem; padding-inline:.35rem; }
 }

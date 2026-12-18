@@ -84,8 +84,11 @@ automatically. Render dubbed video replaces the soundtrack with dialogue in the 
 Select a line and choose Record myself. Press Record to start a three-second
 countdown. Read the line while the muted video plays. Recording stops at the
 end of the line or when you press Stop. Each take can be up to five minutes.
-Preview take plays your audio against the picture. Use take saves the WAV
-in the local project. Cancel discards a new take.
+Preview take plays your audio against the picture in the recording window.
+Use take & next saves the WAV and opens the next line. On the last line,
+Use take saves it and leaves the window open for review. Use the arrows
+or line picker to revisit any line. Each line keeps its latest unsaved
+take until you use it or close the window and confirm discarding it.
 
 Play Timeline preview to hear saved takes in place of the original audio.
 All other parts of the video keep their original sound, including lines set

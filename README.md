@@ -4,7 +4,7 @@ Train a voice, generate speech, listen to books and dub video locally on an Appl
 
 ## Install Speak4U
 
-[Download Speak4U 1.0.0 for Apple silicon](https://github.com/BestestGameStudio/speak4u/releases/download/v1.0.0/Speak4U-1.0.0-macos-arm64.dmg)
+[Download Speak4U 1.0.1 for Apple silicon](https://github.com/BestestGameStudio/speak4u/releases/download/v1.0.1/Speak4U-1.0.1-macos-arm64.dmg)
 
 Open the DMG and drag **Speak4U** into **Applications**.
 On first launch, Speak4U downloads the matching

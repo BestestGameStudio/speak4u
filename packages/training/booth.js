@@ -3,11 +3,26 @@ import { capture } from './microphone.js';
 const el = id => document.getElementById(id);
 const takeUrl = (id, take) => '/api/dub/take?' + new URLSearchParams({id, take});
 
-export function createBooth(preview, projectId, commit) {
+export function createBooth(preview, projectId, commit, select, recordingProblem) {
     const dialog = el('booth'), video = el('booth-video'), audio = new Audio();
     const record = el('booth-record'), listen = el('booth-preview'), keep = el('booth-keep');
     const status = el('booth-status'), progress = el('booth-progress');
-    let line, file, url, stopCapture, frame, session, controller;
+    const previous = el('booth-previous'), next = el('booth-next'), picker = el('booth-line');
+    const close = el('booth-cancel'), drafts = new Map();
+    let lines, index, line, url, stopCapture, frame, session, controller;
+
+    function navigation(enabled) {
+        previous.disabled = !enabled || index === 0;
+        next.disabled = !enabled || index === lines.length - 1;
+        picker.disabled = !enabled;
+    }
+
+    function updateLabel(i) {
+        const item = lines[i];
+        const state = drafts.has(item) ? 'Draft' : item.take && item.useTake !== false ? 'Saved' : '';
+        picker.options[i].textContent = [`Line ${i + 1} of ${lines.length}`, state, item.speaker, item.text]
+            .filter(Boolean).join(' · ');
+    }
 
     function stopPlayback() {
         cancelAnimationFrame(frame);
@@ -23,11 +38,13 @@ export function createBooth(preview, projectId, commit) {
         record.disabled = false;
         listen.textContent = 'Preview take';
         listen.disabled = keep.disabled = !audio.src;
-        el('booth-cancel').disabled = false;
+        close.disabled = false;
+        navigation(true);
     }
 
     function reset() {
         stopPlayback();
+        navigation(false);
         progress.value = 0;
         video.currentTime = line.start;
         audio.currentTime = 0;
@@ -54,6 +71,7 @@ export function createBooth(preview, projectId, commit) {
             await Promise.all([video.play(), audio.play()]);
             if (session !== current) return;
             listen.disabled = false;
+            navigation(true);
             listen.textContent = 'Stop preview';
             status.textContent = 'Playing your take';
             playback();
@@ -91,8 +109,9 @@ export function createBooth(preview, projectId, commit) {
             });
             if (session !== current) return;
             if (url) URL.revokeObjectURL(url);
-            file = take;
-            audio.src = url = URL.createObjectURL(file);
+            drafts.set(line, take);
+            updateLabel(index);
+            audio.src = url = URL.createObjectURL(take);
             ready('Preview your take or record again.');
         } catch (error) {
             if (session === current) ready(error.message);
@@ -102,7 +121,9 @@ export function createBooth(preview, projectId, commit) {
     };
 
     keep.onclick = async () => {
-        keep.disabled = listen.disabled = record.disabled = el('booth-cancel').disabled = true;
+        navigation(false);
+        keep.disabled = listen.disabled = record.disabled = close.disabled = true;
+        const file = drafts.get(line);
         status.textContent = 'Saving take…';
         try {
             if (file) {
@@ -114,47 +135,80 @@ export function createBooth(preview, projectId, commit) {
             }
             line.useTake = true;
             commit();
-            dialog.close();
+            drafts.delete(line);
+            updateLabel(index);
+            if (index + 1 < lines.length) showLine(index + 1);
+            else showLine(index, 'Take saved.');
+            record.focus();
         } catch (error) { ready(error.message); }
     };
 
-    el('booth-cancel').onclick = () => dialog.close();
-    dialog.oncancel = event => { if (el('booth-cancel').disabled) event.preventDefault(); };
+    function clearAudio() {
+        stopPlayback();
+        audio.removeAttribute('src');
+        audio.load();
+        if (url) URL.revokeObjectURL(url);
+        url = null;
+    }
+
+    function showLine(i, message) {
+        controller?.abort();
+        controller = new AbortController();
+        session = controller.signal;
+        clearAudio();
+        index = picker.selectedIndex = i;
+        line = lines[i];
+        select(line);
+        el('booth-title').textContent = 'Record dialogue · ' + line.speaker;
+        el('booth-script').textContent = line.text || 'Speak along with the video';
+        el('booth-script').scrollTop = 0;
+        keep.textContent = i + 1 < lines.length ? 'Use take & next' : 'Use take';
+        progress.max = line.end - line.start;
+        progress.value = 0;
+        const problem = recordingProblem(line);
+        if (drafts.has(line)) audio.src = url = URL.createObjectURL(drafts.get(line));
+        else if (line.take) audio.src = takeUrl(projectId(), line.take);
+        ready(problem || message || (drafts.has(line) ? 'Unsaved take. Preview or record again.'
+            : progress.max.toFixed(2) + ' s · Recording stops at the end of the clip.'));
+        if (problem || !video.readyState || video.error) {
+            record.disabled = listen.disabled = keep.disabled = true;
+            if (video.error) status.textContent = 'Video unavailable. Reopen the project and try again.';
+        } else {
+            video.currentTime = line.start;
+        }
+    }
+
+    previous.onclick = () => showLine(index - 1);
+    next.onclick = () => showLine(index + 1);
+    picker.onchange = () => showLine(picker.selectedIndex);
+    function canClose() {
+        return !close.disabled && (!drafts.size || confirm('Discard all unsaved takes in this window?'));
+    }
+    close.onclick = () => { if (canClose()) dialog.close(); };
+    dialog.oncancel = event => { if (!canClose()) event.preventDefault(); };
     dialog.onclose = () => {
         controller.abort();
         session = null;
         stopCapture?.();
         stopCapture = null;
-        stopPlayback();
-        for (const media of [video, audio]) {
-            media.removeAttribute('src');
-            media.load();
-        }
-        if (url) URL.revokeObjectURL(url);
-        file = url = null;
+        drafts.clear();
+        clearAudio();
+        video.onloadedmetadata = video.onerror = null;
+        video.removeAttribute('src');
+        video.load();
     };
 
-    return selected => {
-        line = selected;
-        controller = new AbortController();
-        session = controller.signal;
+    return (segments, selected) => {
+        lines = segments;
+        picker.replaceChildren(...lines.map(() => new Option()));
+        lines.forEach((_, i) => updateLabel(i));
         preview.pause();
         el('dub-player').pause();
-        el('booth-title').textContent = 'Record dialogue · ' + line.speaker;
-        el('booth-script').textContent = line.text || 'Speak along with the video';
-        progress.max = line.end - line.start;
-        progress.value = 0;
         video.muted = true;
         video.src = preview.src;
-        if (line.take) audio.src = takeUrl(projectId(), line.take);
-        ready(progress.max.toFixed(2) + ' s · Recording stops at the end of the clip.');
-        record.disabled = listen.disabled = true;
-        video.onloadedmetadata = () => {
-            video.currentTime = line.start;
-            record.disabled = false;
-            listen.disabled = !line.take;
-        };
-        video.onerror = () => { status.textContent = 'Video unavailable. Reopen the project and try again.'; };
+        showLine(lines.indexOf(selected));
+        video.onloadedmetadata = () => showLine(index);
+        video.onerror = () => showLine(index);
         dialog.showModal();
     };
 }

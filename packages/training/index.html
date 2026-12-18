@@ -283,6 +283,11 @@
     </fieldset>
     <dialog id="booth" aria-labelledby="booth-title">
         <h2 class="ds-label" id="booth-title">Record dialogue</h2>
+        <div class="booth-lines">
+            <button id="booth-previous" class="ds-button" aria-label="Previous line">←</button>
+            <select id="booth-line" class="ds-display ds-display--notch" aria-label="Dialogue line"></select>
+            <button id="booth-next" class="ds-button" aria-label="Next line">→</button>
+        </div>
         <video id="booth-video" muted playsinline></video>
         <p class="ds-display readout" id="booth-script"></p>
         <progress id="booth-progress" aria-label="Clip position" value="0"></progress>
@@ -290,8 +295,8 @@
         <div class="actions">
             <button id="booth-record" class="ds-button">Record</button>
             <button id="booth-preview" class="ds-button">Preview take</button>
-            <button id="booth-cancel" class="ds-button">Cancel</button>
             <button id="booth-keep" class="ds-button">Use take</button>
+            <button id="booth-cancel" class="ds-button">Close</button>
         </div>
     </dialog>
     <dialog id="job-details" aria-labelledby="job-title">
