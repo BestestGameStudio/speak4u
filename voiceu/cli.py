@@ -18,6 +18,7 @@ import numpy as np
 import soundfile as sf
 
 from . import AUDIO_EXTENSIONS
+from .spark_recovery import _reduced_lora_strength, _split_text
 from .models import QWEN_BOUND_REFERENCE, QWEN_REFERENCE_AUDIO, QWEN_REFERENCE_TEXT, SPARK_MODEL, resolve_base
 
 MODEL_ID = SPARK_MODEL
@@ -526,6 +527,23 @@ def _generate_segment(spark, text, speaker, max_tokens, voice_tokens, reference_
     )
 
 
+def _recover_spoken_segment(spark, text, speaker, max_tokens, voice_tokens):
+    print("Spark reached the token limit. Retrying this phrase.", flush=True)
+    with _reduced_lora_strength(spark):
+        try:
+            return _generate_segment(spark, text, speaker, max_tokens, voice_tokens)
+        except SparkTokenLimitError:
+            parts = _split_text(text)
+            if not parts:
+                raise
+        print("Retrying as two shorter phrases.", flush=True)
+        chunks = []
+        for part in parts:
+            audio, voice_tokens = _generate_segment(spark, part, speaker, max_tokens, voice_tokens)
+            chunks.append((np.asarray(audio).reshape(-1), 0.08))
+        return _join_speech(chunks, spark.sample_rate), voice_tokens
+
+
 @contextmanager
 def _speech_output(output, sample_rate, keep_partial):
     chunks = []
@@ -540,7 +558,7 @@ def _speech_output(output, sample_rate, keep_partial):
 
 
 def _write_speech(spark, text, output, *, reference=None, reference_text=None, speaker=None,
-                  max_tokens=1250, voice_tokens=None, longer_phrases=False, keep_partial=False):
+                  max_tokens=1250, voice_tokens=None, longer_phrases=False, speak_mode=False):
     segments = list(_passage_segments(text, longer_phrases))
     if not segments:
         raise SystemExit("Enter text to generate speech.")
@@ -555,12 +573,19 @@ def _write_speech(spark, text, output, *, reference=None, reference_text=None, s
             )
             if semantic_tokens:
                 reference_prefix = reference_text.strip(), semantic_tokens
-    with _speech_output(output, spark.sample_rate, keep_partial) as chunks:
+    with _speech_output(output, spark.sample_rate, speak_mode) as chunks:
         for index, (segment, paragraph_end) in enumerate(segments, 1):
             print(f"Generating segment {index}/{len(segments)}", flush=True)
-            audio, voice_tokens = _generate_segment(
-                spark, segment, speaker, max_tokens, voice_tokens, reference_prefix,
-            )
+            try:
+                audio, voice_tokens = _generate_segment(
+                    spark, segment, speaker, max_tokens, voice_tokens, reference_prefix,
+                )
+            except SparkTokenLimitError:
+                if not speak_mode:
+                    raise
+                audio, voice_tokens = _recover_spoken_segment(
+                    spark, segment, speaker, max_tokens, voice_tokens,
+                )
             waveform = np.asarray(audio).reshape(-1)
             if not waveform.size:
                 raise SystemExit(f"Spark-TTS produced no audio for segment {index}. Try a longer generation limit.")
@@ -611,7 +636,7 @@ def synthesize(args: argparse.Namespace, model=None) -> None:
     _write_speech(model, text, Path(args.output).expanduser(),
                   reference=args.reference, reference_text=args.reference_text,
                   speaker=args.speaker, max_tokens=args.max_tokens, voice_tokens=voice_tokens,
-                  longer_phrases=args.longer_phrases, keep_partial=getattr(args, "command", None) == "speak")
+                  longer_phrases=args.longer_phrases, speak_mode=getattr(args, "command", None) == "speak")
 
 
 def evaluate(args: argparse.Namespace) -> None:
